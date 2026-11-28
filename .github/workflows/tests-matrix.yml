@@ -1308,6 +1308,60 @@ jobs:
           done
           echo "PASS WARM-APPS: ${warmed} distinct app derivation(s) realised for ${#apps[@]} app(s)"
 
+          # THE FOURTH THING THE SUITES BUILD: a SIBLING'S PACKAGE.
+          #
+          # `nix build <sibling>#default` is a package, not an app, and the app warm above
+          # does not cover it:
+          #
+          #   network-renderer-nebula tests/lib/FS-100-.../FS-100-...sh:86
+          #     nix build --no-link --no-warn-dirty --print-out-paths "${repo_root}#default"
+          #
+          # so the shard built it inside the closed store:
+          #
+          #   this derivation will be built:
+          #     /nix/store/sbhg33dgqy0qx86dmnpdh7n8pmm7arv4-network-renderer-nebula.drv
+          #
+          # measured in network-labs run 46195765163 shard 13. The tests build four things
+          # now -- .#apps, nixpkgs#<attr>, .#checks and a sibling's packages -- and every
+          # one of them has to be realised before the store closes or the test pays for it.
+          #
+          # Spelling is the BARE PATH (`${repo_root}#...`), which is what the suites write
+          # and, measured earlier, a different derivation from `path:${repo_root}#...`.
+          packages_done=0
+          packages_seen=""
+          packages_started=${SECONDS}
+          packages_budget="${PACKAGES_BUDGET_SECONDS:-420}"
+          packages_max="${PACKAGES_MAX_INPUTS:-24}"
+          if [[ -s "${RUNNER_TEMP}/flake-archive.json" ]]; then
+            while read -r input_path; do
+              [[ -d "${input_path}" ]] || continue
+              [[ -f "${input_path}/flake.nix" ]] || continue
+              (( packages_done < packages_max )) || { echo "  input package budget reached"; break; }
+              (( SECONDS - packages_started < packages_budget )) || { echo "  input package time budget reached"; break; }
+              mapfile -t in_pkgs < <(nix eval --json --impure "${input_path}#packages.${system}" \
+                --apply builtins.attrNames 2>/dev/null | jq -r '.[]?' 2>/dev/null || true)
+              for pkg in "${in_pkgs[@]}"; do
+                (( SECONDS - packages_started < packages_budget )) || break
+                pkg_drv="$(nix eval --raw --impure "${input_path}#packages.${system}.${pkg}.drvPath" 2>/dev/null || true)"
+                [[ -n "${pkg_drv}" ]] || continue
+                case " ${packages_seen} " in
+                  *" ${pkg_drv} "*) continue ;;
+                esac
+                packages_seen="${packages_seen} ${pkg_drv}"
+                if timeout "${WARM_ITEM_BUDGET_SECONDS:-600}" nix-store -r "${pkg_drv}" > /dev/null 2>&1; then
+                  while read -r o; do
+                    [[ -n "${o}" ]] || continue
+                    nix path-info "${o}" >/dev/null 2>&1 && printf '%s\n' "${o}" >> "${RUNNER_TEMP}/app-outs.txt"
+                  done < <(nix-store -q --outputs "${pkg_drv}" 2>/dev/null || true)
+                  packages_done=$((packages_done + 1))
+                else
+                  echo "::warning::package ${pkg} of $(basename "${input_path}") not realised within budget"
+                fi
+              done
+            done < <(jq -r '[.. | .path? // empty] | unique | .[]' "${RUNNER_TEMP}/flake-archive.json" 2>/dev/null || true)
+          fi
+          echo "PASS WARM-PACKAGES: ${packages_done} input package derivation(s) realised"
+
       - name: "Verify the cache: everything the tests need is already present"
         shell: bash
         run: |
