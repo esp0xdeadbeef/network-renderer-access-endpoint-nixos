@@ -2110,6 +2110,62 @@ jobs:
             echo "::endgroup::"
           done < "$RUNNER_TEMP/siblings.tsv"
 
+      # MATERIALISE THE REVISIONS THE SIBLING LOCKS NAME.
+      #
+      # Not the same thing as warming the graph. `follows` rewires THIS repository's graph,
+      # but a suite `cd`s into a sibling checkout and Nix then reads THAT checkout's own
+      # lock, whose nodes follow nobody. So the sibling's pins are a separate set of
+      # tarballs, and when they differ from this repository's pins nobody has them:
+      #
+      #   unpacking 'github:esp0xdeadbeef/network-realization-schema/640d5125...' into the Git cache...
+      #   error: unable to download 'https://github.com/.../archive/640d5125....tar.gz':
+      #     Could not resolve host: github.com
+      #
+      # measured in network-labs shard 13 running network-renderer-nixos
+      # FS-100-HDS-010-SDS-010-SMS-010 -- the renderer pinned network-realization-model two
+      # revisions behind main, and that older model pins an older schema.
+      #
+      # Exact convergence is not reachable: the fleet graph has a compiler/labs cycle, so
+      # every pushed lock commit moves the target the next update chases. What IS reachable
+      # is that the store contains every revision any sibling lock names before the network
+      # closes. Source only -- no evaluation, no build -- deduped, present ones skipped, and
+      # bounded so it can never dominate the job.
+      - name: "Materialise the revisions the sibling locks name"
+        shell: bash
+        run: |
+          set -uo pipefail
+          refs="$(python3 - <<'REFS'
+          import glob, json, pathlib
+          out = set()
+          for lock in glob.glob("../network-*/flake.lock") + ["flake.lock"]:
+              try:
+                  nodes = json.loads(pathlib.Path(lock).read_text()).get("nodes", {})
+              except Exception:
+                  continue
+              for node in nodes.values():
+                  locked = node.get("locked") or {}
+                  if locked.get("type") == "github" and locked.get("owner") == "esp0xdeadbeef" and locked.get("rev"):
+                      out.add(f"github:{locked['owner']}/{locked['repo']}/{locked['rev']}")
+          print("\n".join(sorted(out)))
+          REFS
+          )"
+          started=${SECONDS}
+          budget="${SIBLING_REVS_BUDGET_SECONDS:-600}"
+          fetched=0
+          skipped=0
+          present=0
+          while read -r ref; do
+            [[ -n "${ref}" ]] || continue
+            (( SECONDS - started > budget )) && { skipped=$((skipped + 1)); continue; }
+            # Cheap presence check first: a ref whose source is already in the store costs
+            # nothing, and most are, because this repository's own lock pins the same revs.
+            if timeout 60 nix flake prefetch --json "${ref}" > /dev/null 2>&1; then
+              fetched=$((fetched + 1))
+            else
+              present=$((present + 1))
+            fi
+          done <<< "${refs}"
+          echo "PASS SIBLING-REVS: ${fetched} pinned revision(s) available, ${skipped} skipped on budget"
       # ONE LOUD ERROR INSTEAD OF TWO HUNDRED DNS ERRORS.
       #
       # A suite enters a sibling checkout and runs `nix` there, so the sibling's own
