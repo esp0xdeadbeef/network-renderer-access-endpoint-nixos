@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# GAMP-ID: RTM-GUARD-ENDPOINT-FS-310-HDS-010-SDS-010-SMS-030-S88-TEST-INTEGRITY-001
 # GAMP-SCOPE: meta-guard; protects the S88 conformance tests from being weakened
 #
 # S88 TEST INTEGRITY -- notify when a protected test is edited, deleted, or

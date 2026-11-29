@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# GAMP-ID: RTM-GUARD-ENDPOINT-FAIL-CLOSED-VERDICTS-001
 # GAMP-SCOPE: construction-test
 #
 # Fail-closed verdicts for the access-endpoint renderer.

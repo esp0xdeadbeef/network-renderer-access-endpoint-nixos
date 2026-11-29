@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# GAMP-ID: RTM-GUARD-ENDPOINT-FS-310-HDS-030-SDS-010-SMS-110-S88-IMPORT-GRAPH-COHERENCE-001
 # GAMP-SCOPE: software-module-test
 #
 # S88 IMPORT-GRAPH COHERENCE -- declarations compared against the dependency
