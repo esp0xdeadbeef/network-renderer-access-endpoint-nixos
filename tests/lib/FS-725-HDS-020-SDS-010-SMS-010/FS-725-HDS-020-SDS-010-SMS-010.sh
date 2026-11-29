@@ -211,7 +211,28 @@ in
 }
 NIXEOF
 
-  nix eval --impure --json -f "$nixfile" 2>&1
+  # STDOUT IS THE ARTIFACT; STDERR IS DIAGNOSTICS.
+  #
+  # `2>&1` here merged Nix's own messages into the JSON the assertions parse. In CI that is
+  # whatever Nix decides to say that day, and the case reported it as
+  #
+  #   jq: parse error: Invalid numeric literal at line 1, column 8
+  #
+  # while the JSON itself was fine. The stderr file is printed only when the evaluation
+  # actually fails.
+  local err out rc
+  err="$(mktemp)"
+  set +e
+  out="$(nix eval --impure --json -f "$nixfile" 2>"$err")"
+  rc=$?
+  set -e
+  if (( rc != 0 )); then
+    cat "$err" >&2
+    rm -f "$err"
+    return "${rc}"
+  fi
+  rm -f "$err"
+  printf '%s' "${out}"
 }
 
 echo "=== ${TEST_NAME} Construction Test ==="
