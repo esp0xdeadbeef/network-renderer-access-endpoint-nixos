@@ -2014,6 +2014,33 @@ jobs:
                   if locked.get("type") == "github" and locked.get("owner") == "esp0xdeadbeef":
                       out[alias] = [locked.get("repo", ""), locked.get("rev", "main")]
 
+          # A SUITE MAY NEED A REPOSITORY THIS ONE DOES NOT DEPEND ON.
+          #
+          # `tests/FS-167-…-canonical-collection-loss.sh` lives here but exercises
+          # `network-realization-model`, and the dependency runs the other way: the model
+          # depends on the schema, so the schema's flake has no model input, no sibling is
+          # materialised, and the job failed with
+          #
+          #   FAIL CANONICAL-COLLECTION-LOSS: no realization-model checkout at
+          #   /home/runner/work/network-realization-schema/network-realization-model
+          #
+          # A developer workspace has it because both are cloned side by side. `tests/
+          # siblings.txt` declares that layout instead of hiding it in the workflow, one
+          # `name<TAB>repo` pair per line.
+          extra = "tests/siblings.txt"
+          try:
+              for line in open(extra):
+                  line = line.split("#", 1)[0].strip()
+                  if not line:
+                      continue
+                  name, _, repo = line.replace(",", " ").partition(" ")
+                  name, repo = name.strip(), repo.strip()
+                  if name and repo and name not in out:
+                      out[name] = [repo, "main"]
+                      print(f"sibling from {extra}: {name} -> {repo}")
+          except FileNotFoundError:
+              pass
+
           with open(sys.argv[1], "w") as handle:
               for name, (repo, rev) in sorted(out.items()):
                   handle.write(f"{name}\t{repo}\t{rev or 'main'}\n")
