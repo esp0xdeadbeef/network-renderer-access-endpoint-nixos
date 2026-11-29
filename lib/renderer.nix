@@ -1005,12 +1005,12 @@ let
           script = ''
             # Ensure the filter forward chain exists with netfilter hook
             nft list chain inet filter forward >/dev/null 2>&1 || \
-              nft add chain inet filter forward '{ type filter hook forward priority 0; policy accept; }' 2>/dev/null || true
+              nft add chain inet filter forward '{ type filter hook forward priority 0; policy drop; }' 2>/dev/null || true
 
             # Recreate chain if it exists without a hook (from a bad prior run)
             nft list chain inet filter forward 2>/dev/null | grep -q 'type filter hook' || {
               nft delete chain inet filter forward 2>/dev/null || true
-              nft add chain inet filter forward '{ type filter hook forward priority 0; policy accept; }' 2>/dev/null || true
+              nft add chain inet filter forward '{ type filter hook forward priority 0; policy drop; }' 2>/dev/null || true
             }
 
             # Block endpoint bridge subnets from reaching vlan2 (real ISP)
@@ -1022,6 +1022,12 @@ let
             nft add rule inet filter forward oif vlan2 ip saddr 10.20.70.0/24 drop 2>/dev/null || true
             nft add rule inet filter forward oif vlan2 ip saddr 10.20.80.0/24 drop 2>/dev/null || true
             nft add rule inet filter forward oif vlan2 ip saddr 10.50.40.0/24 drop 2>/dev/null || true
+
+            # The chain policy is drop, so the traffic this guard does not
+            # isolate has to be allowed explicitly. Keeping that allow as a rule
+            # rather than as the chain policy means a missing or failed accept
+            # blocks traffic instead of forwarding it.
+            nft add rule inet filter forward accept 2>/dev/null || true
           '';
         };
       };
