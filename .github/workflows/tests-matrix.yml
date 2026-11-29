@@ -600,7 +600,27 @@ jobs:
           # named "shard N", which is worse but is the only thing that runs).
           max_jobs="${TEST_MAX_JOBS:-250}"
           shard_size="${TEST_SHARD_SIZE:-}"
-          if (( count <= max_jobs )); then
+          # HOW MANY JOBS A SWEEP MAY QUEUE IS A FLEET DECISION, NOT A PER-REPO ONE.
+          #
+          # `max_jobs` above is GitHub's matrix cap (256); it is not a budget. Twelve
+          # repositories each queuing one job per test -- 126 here, 247 in network-labs --
+          # saturate the account's concurrent-job limit, so runs sit queued for hours and
+          # every new push cancels the sweep that was finally starting:
+          #
+          #   network-renderer-nixos  Tests (matrix) queued      195 jobs
+          #   network-labs            Tests (matrix) queued      247 jobs
+          #   (network-compiler, -control-plane-model, -forwarding-model, -nebula,
+          #    -openconfig, -wireguard: one queued run each, none in progress)
+          #
+          # A target shard count bounds what one repo may take from that budget. A shard
+          # still runs its slice through `tests/run-one.sh`, so a failure is reported as
+          # "shard N" plus the per-test output, and the suite finishes in minutes instead of
+          # being cancelled.
+          target_shards="${TEST_TARGET_SHARDS:-12}"
+          if [[ -z "${shard_size}" ]] && (( count > target_shards )); then
+            shard_size=$(( (count + target_shards - 1) / target_shards ))
+          fi
+          if [[ -z "${shard_size}" ]] && (( count <= max_jobs )); then
             json="$(printf '%s\n' "${names[@]}" | python3 -c 'import json,sys; print(json.dumps({"test":[l.strip() for l in sys.stdin if l.strip()]}))')"
             echo "shards=0" >> "$GITHUB_OUTPUT"
             echo "shard_size=1" >> "$GITHUB_OUTPUT"
