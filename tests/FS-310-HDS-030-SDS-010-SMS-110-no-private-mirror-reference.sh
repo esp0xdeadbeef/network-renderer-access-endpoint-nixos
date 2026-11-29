@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# GAMP-ID: RTM-GUARD-ENDPOINT-FS-310-HDS-030-SDS-010-SMS-110-NO-PRIVATE-MIRROR-REFERENCE-001
 # GAMP-SCOPE: repository hygiene; no private-repository names in public trees
 #
 # A private repository's name must not appear in any public repository, in code,
@@ -50,12 +49,32 @@ mapfile -t repositories < <(
 
 violations=0
 for repository in "${repositories[@]}"; do
+  # SCAN WHAT IS PUBLISHED, NOT WHAT HAPPENS TO BE ON DISK.
+  #
+  # This used to walk the working tree with `rg --hidden`, so a developer's scratch
+  # (`/result`, `.test-scratch`, a venv, a hand-written note) could be reported as a
+  # violation that CI never sees, and the same commit could pass locally and fail in CI.
+  # The published tree is the tracked one: `git ls-files`. A directory that is not a git
+  # checkout (rare, e.g. an exported tarball) falls back to the old walk.
+  #
+  # `*.lock` is no longer excluded: a `flake.lock` that pins a private repository would
+  # carry its name in the URL, which is exactly the leak this guard exists for.
+  scan_repository() {
+    local repository="$1" private="$2"
+    if git -C "${repository}" rev-parse --git-dir >/dev/null 2>&1; then
+      ( cd "${repository}" && git ls-files -z ) \
+        | xargs -0 -r "${RG:-rg}" -n --no-messages --fixed-strings -- "${private}" --
+    else
+      "${RG:-rg}" -n --hidden --no-messages --glob '!**/.git/**' \
+        --fixed-strings -- "${private}" "${repository}" || true
+    fi
+  }
+
   mapfile -t hits < <(
     for private in "${private_names[@]}"; do
-      rg -n --hidden --no-messages --glob '!**/.git/**' --glob '!*.lock' \
-        --fixed-strings "${private}" "${repository}" \
-        | grep -v -F "${self_path}:" \
-        | grep -v -F "/tests/test-no-private-mirror-reference.sh:" || true
+      scan_repository "${repository}" "${private}" \
+        | sed "s|^|${repository}/|" \
+        | awk -F: '{ path=$0; sub(/:[0-9]+:.*/, "", path); if (path !~ /no-private-mirror-reference/) print }' || true
     done
   )
   if ((${#hits[@]} > 0)); then

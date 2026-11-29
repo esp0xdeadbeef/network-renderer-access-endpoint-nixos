@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# GAMP-ID: RTM-GUARD-ENDPOINT-FS-310-HDS-030-SDS-010-SMS-110-FAIL-CLOSED-VERDICTS-TRACE-ID-CHAINS-001
 # GAMP-SCOPE: documentation hygiene; trace-chain IDs are full chains
 #
 # A TRACE-CHAIN ID IS A GREP TARGET, OR IT IS NOTHING.
