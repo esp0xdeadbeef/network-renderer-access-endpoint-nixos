@@ -74,7 +74,7 @@ for repository in "${repositories[@]}"; do
     for private in "${private_names[@]}"; do
       scan_repository "${repository}" "${private}" \
         | sed "s|^|${repository}/|" \
-        | awk -F: '{ path=$0; sub(/:[0-9]+:.*/, "", path); if (path !~ /no-private-mirror-reference/) print }' || true
+        | awk -F: '{ path=$0; sub(/:[0-9]+:.*/, "", path); if (path !~ /(no-private-mirror-reference|public-tree-private-reference-boundary)/) print }' || true
     done
   )
   if ((${#hits[@]} > 0)); then
