@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# GAMP-ID: FS-987-HDS-010-SDS-010-SMS-040
 # GAMP-SCOPE: repository hygiene; no private-repository names in public trees
 #
 # A private repository's name must not appear in any public repository, in code,
