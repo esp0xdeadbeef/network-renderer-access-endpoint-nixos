@@ -24,13 +24,25 @@ scratch="$(mktemp -d)"
 trap 'rm -rf "${scratch}"' EXIT
 
 eval_file="${scratch}/eval.nix"
-cat >"${eval_file}" <<NIX
+# QUOTED DELIMITER: THE NIX BODY CONTAINS BACKTICKS.
+#
+# This heredoc was unquoted, so the shell expanded its body. The escapes below
+# (`\${system}`, `\${name}`) show the author knew that, but the Nix comments
+# quote identifiers in backticks -- `deploymentHosts` -- and inside an unquoted
+# heredoc backticks are command substitution. Measured:
+#
+#   .../FS-310-HDS-020-SDS-010-SMS-060.sh: line 27: deploymentHosts: command not found
+#
+# The shell ran a command named after a prose identifier. Values that must reach
+# the body are passed through the environment now, so the delimiter can be
+# quoted and the body is exactly what is written.
+cat >"${eval_file}" <<'NIX'
 let
-  flake = builtins.getFlake "${repo_root}";
+  flake = builtins.getFlake (builtins.getEnv "RENDERER_REPO_ROOT");
   nixpkgsLib = flake.inputs.nixpkgs.lib;
   system = builtins.currentSystem;
-  renderer = flake.libBySystem.\${system}.renderer;
-  api = flake.libBySystem.\${system}.renderer;
+  renderer = flake.libBySystem.${system}.renderer;
+  api = flake.libBySystem.${system}.renderer;
   # Migrated off the plain CPM (RR_RAW_CPM_INPUT): host deployment facts come from
   # `deploymentHosts`, a sibling of control_plane_model on the artifact, and site
   # records -- including endpointAssignment -- from canonicalSites[].facts. Both
@@ -50,7 +62,7 @@ let
     canonicalSites.sites = [
       {
         enterprise = "mini-smt";
-        site = "${trace_id}";
+        site = builtins.getEnv "RENDERER_TRACE_ID";
         facts.endpointAssignment.prod-like-vlan4-client01 = {
         bridge = "client";
         family = "dual";
@@ -83,7 +95,7 @@ let
   networks = if endpointConfig == null then {} else (endpointConfig.systemd.network.networks or {});
   routes = builtins.concatLists (map
     (name:
-      let net = networks.\${name};
+      let net = networks.${name};
       in map (r: {
            iface = net.matchConfig.Name or name;
            dst = r.Destination or "";
@@ -94,12 +106,12 @@ let
          })
          (net.routes or [ ]))
     (builtins.attrNames networks));
-  keyOf = r: "\${toString r.family}|\${toString r.table}|\${r.dst}|\${toString r.metric}";
+  keyOf = r: "${toString r.family}|${toString r.table}|${r.dst}|${toString r.metric}";
   grouped = builtins.groupBy keyOf routes;
   duplicates = map
-    (k: "\${k}  gateways: \${builtins.concatStringsSep ", " (map (r: if r.gateway == null then "dev" else r.gateway) grouped.\${k})}")
+    (k: "${k}  gateways: ${builtins.concatStringsSep ", " (map (r: if r.gateway == null then "dev" else r.gateway) grouped.${k})}")
     (builtins.filter
-      (k: (builtins.length (nixpkgsLib.unique (map (r: r.gateway) grouped.\${k}))) > 1)
+      (k: (builtins.length (nixpkgsLib.unique (map (r: r.gateway) grouped.${k}))) > 1)
       (builtins.attrNames grouped));
 in {
   endpointPresent = endpointConfig != null;
@@ -109,7 +121,7 @@ in {
 }
 NIX
 
-json="$(nix eval --impure --json -f "${eval_file}")"
+json="$(RENDERER_REPO_ROOT="${repo_root}" RENDERER_TRACE_ID="${trace_id}" nix eval --impure --json -f "${eval_file}")"
 
 if [[ "$(jq -r '.endpointPresent' <<<"${json}")" != "true" ]]; then
   printf 'FAIL %s: harness error -- the renderer produced no endpoint container\n' "${trace_id}" >&2

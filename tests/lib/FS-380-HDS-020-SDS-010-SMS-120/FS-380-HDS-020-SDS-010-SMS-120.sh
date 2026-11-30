@@ -20,9 +20,22 @@ pass() {
 }
 
 eval_file="${SCRATCH}/eval.nix"
-cat >"${eval_file}" <<NIX
+# QUOTED DELIMITER: THE NIX BODY CONTAINS BACKTICKS.
+#
+# This heredoc was unquoted, so the shell expanded its body. The Nix comments
+# below quote identifiers in backticks -- `deploymentHosts`, `cpm` -- and an
+# unquoted heredoc runs backticks as command substitution. Measured here:
+#
+#   .../FS-380-HDS-020-SDS-010-SMS-120.sh: line 23: deploymentHosts: command not found
+#   .../FS-380-HDS-020-SDS-010-SMS-120.sh: line 23: cpm: command not found
+#
+# The case still passed, which is the danger: a body that grows a `$(...)` or a
+# `${...}` that the shell can resolve would silently change what is evaluated.
+# Only one value actually needs interpolating, so it goes in through the
+# environment and the delimiter is quoted.
+cat >"${eval_file}" <<'NIX'
 let
-  flake = builtins.getFlake "${RENDERER_FLAKE}";
+  flake = builtins.getFlake (builtins.getEnv "RENDERER_FLAKE_PATH");
   nixpkgsLib = flake.inputs.nixpkgs.lib;
   system = builtins.currentSystem;
   renderer = flake.libBySystem.x86_64-linux.renderer;
@@ -124,7 +137,7 @@ in
 }
 NIX
 
-json="$(nix eval --impure --json -f "${eval_file}")"
+json="$(RENDERER_FLAKE_PATH="${RENDERER_FLAKE}" nix eval --impure --json -f "${eval_file}")"
 
 jq -e '
   .vlan2Netdev == 2
