@@ -55,3 +55,45 @@ NETWORK_REPO_DIRECT_TEST_OK=1 ./run-all-tests.sh
 5. Tests that need live infrastructure (containers, live hosts, secrets) stay
    opt-in and must remain skipped in CI; they must not become silently passing
    because the environment lacks them.
+
+
+## Renderer Boundary — Fix It Upstream, The Renderer Only Gets Smaller
+
+A renderer maps named realization facts from the validated canonical bundle. It
+does not decide what those facts are, and it is **never** where a missing fact is
+resolved.
+
+- **If the fact you need is not a named canonical field, fix it upstream on
+  `main` — not here.** Make the upstream fix (`network-control-plane-model` for
+  the fact, `network-realization-schema` for the shape, `network-realization-model`
+  for the projection) on the branch that lands on `main`, then map it. A clean
+  `git status` with an unlanded upstream gap is `COMMIT_BLOCKED`, not success.
+  The renderer, the upstream fix, and the SMT/SIT/HAT/SAT row are the same unit
+  of work.
+- **Never reconstruct a fact in the renderer.** No classifying from a hostname,
+  path, fixture, or example name; no deriving a table, lane, route, role, nat,
+  dns, or firewall rule from a relation record, a `backingRef`, or a name that
+  happens to look right; no `substring`/`splitString`/regex/pattern-match on a
+  canonical identity to slice the answer out; no `or "literal"` / `or true`
+  default for a modeled fact; no reading a whole-node or whole-site `facts` blob
+  to reach a field the contract did not name. If the mapping is not a direct read
+  of a named field, the fact is missing upstream — fix it there.
+- **A renderer must fail closed with a named diagnostic** when the canonical
+  bundle does not let a fact be mapped. That failure is the signal to go fix the
+  producer, not to add a fallback. Every renderer patch in this area that "made
+  the HAT work" by choosing a value or slicing a name has had to be reverted
+  (`FS-260-HDS-010-SDS-010`, `FS-310-HDS-040-SDS-010-SMS-100`,
+  `FS-320-HDS-050-SDS-010-SMS-010`).
+- **One object carrying many facts is a fact set, not a node label.** A node that
+  is both an access space and a core, or a surface that is both internal and
+  external, arrives as a set of role/surface facts. A renderer that can only see
+  a scalar `role`/single label is looking at a schema defect — fix the schema
+  upstream; do not branch on the node to fake co-location.
+- **Never evade the check to look done.** No split strings, character lists,
+  base64/escaped payloads, dynamic code generation, broad ignores, skipped
+  assertions, weakened asserts, `|| true`, or allowlists that hide the gap. A
+  test that passes because it stopped asserting, and a renderer that passes by
+  reconstructing a fact, are both still red.
+- **Only genuine, user-owned blocks stop.** URS/FS changes and a missing
+  secret/credential are user decisions — raise them with the smallest proposed
+  diff. Everything supplier-owned is yours to fix on `main` now.
