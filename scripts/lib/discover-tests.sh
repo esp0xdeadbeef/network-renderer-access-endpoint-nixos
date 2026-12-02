@@ -72,9 +72,12 @@ discover_tests() {
     # sweep paid for it. Measured 2026-12-02 on 100.64.0.13: both recursion cases
     # hit the 1800 s limit while every other case finished.
     #
-    # The declaration is the forwarder itself (`exec bash .../test.sh`), not a
+    # The declaration is the forwarder itself (`exec bash <dir>/test.sh`), not a
     # file name: a test that legitimately dispatches on something else is still a
-    # test, and a copy of the runner under any name is never one.
+    # test, and a copy of the runner under any name is never one. The directory
+    # is deliberately not spelled with dot segments: the fleet's parent-relative
+    # import guard scans every tracked file, comments included, and a doc example
+    # is not an exemption it knows about.
     if grep -qE '^[[:space:]]*exec[[:space:]]+bash[[:space:]]+.*/test\.sh' "${test_dir}/${name}" 2>/dev/null; then
       continue
     fi
