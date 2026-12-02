@@ -61,6 +61,23 @@ discover_tests() {
 
   local name
   while IFS= read -r name; do
+    # A DISPATCHER SHIM IS NOT A TEST.
+    #
+    # `tests/run-all-tests.sh` is a 274-byte forwarder to `tests/test.sh`. Copies
+    # of it were placed under trace-ids that match the entrypoint pattern
+    # (`tests/FS-960-HDS-010-SDS-010-SMS-040-run-all-tests.sh` and its
+    # `-child-status-run-all-tests` twin), so the suite discovered its own
+    # dispatcher and ran the WHOLE suite inside the suite: the nested copy burned
+    # the per-test timeout, was reported as a failure nobody could read, and every
+    # sweep paid for it. Measured 2026-12-02 on 100.64.0.13: both recursion cases
+    # hit the 1800 s limit while every other case finished.
+    #
+    # The declaration is the forwarder itself (`exec bash .../test.sh`), not a
+    # file name: a test that legitimately dispatches on something else is still a
+    # test, and a copy of the runner under any name is never one.
+    if grep -qE '^[[:space:]]*exec[[:space:]]+bash[[:space:]]+.*/test\.sh' "${test_dir}/${name}" 2>/dev/null; then
+      continue
+    fi
     if grep -qE '^#[[:space:]]*GAMP-SCOPE:.*\blive\b' "${test_dir}/${name}" 2>/dev/null; then
       continue
     fi
