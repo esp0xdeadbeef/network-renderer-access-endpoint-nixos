@@ -8,7 +8,7 @@
 # Renderer API: hostModule
 # Fixture: direct CPM endpointAssignment contract
 #
-# SMS-010 acceptance predicates (source-scan):
+# FS-983-HDS-010-SDS-010-SMS-010 acceptance predicates (source-scan):
 #   A1: CPM endpoint fixture records consumed through provider interface
 #       (cpm.compileAndBuildFromPaths) — no direct intent/inventory import
 #       for endpoint assignment.

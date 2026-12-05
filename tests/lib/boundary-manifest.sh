@@ -15,15 +15,15 @@
 #     versioning and raw-model reads are other predicates' business
 #     (BND-NO-RECONSTRUCT, BND-NO-RAW-INPUT, FS-172-HDS-010-SDS-010-SMS-010); they do
 #     not belong here.
-#   * SMS-030 is the closed code registry: every code binds to exactly one predicate.
+#   * FS-172-HDS-020-SDS-010-SMS-030 is the closed code registry: every code binds to exactly one predicate.
 #     The only codes this file may emit are the map's for this predicate plus the one
-#     SMS-010 states for a declaration that grants a forbidden category:
+#     FS-172-HDS-020-SDS-010-SMS-010 states for a declaration that grants a forbidden category:
 #         BOUNDARY_PATH_UNDECLARED
 #         BOUNDARY_PATH_DEAD
 #         BOUNDARY_CONTRACT_WIDENED
 #     No other code may appear here, and none may be added to make a case pass.
 #
-# Both directions run in the same execution, as SMS-010 requires.
+# Both directions run in the same execution, as FS-172-HDS-020-SDS-010-SMS-010 requires.
 #
 # Usage: bash tests/lib/boundary-manifest.sh <repo-root>
 set -uo pipefail
@@ -69,7 +69,7 @@ fi
 # "A declaration entry that is not an exact pointer: a wildcard, a prefix, a bare
 # section name such as `canonicalRoutes`, or a documented range is not a
 # declaration and shall fail rather than be interpreted." A section name or prefix
-# grants more than it names, i.e. it widens the contract (SMS-010's own code).
+# grants more than it names, i.e. it widens the contract (FS-172-HDS-020-SDS-010-SMS-010's own code).
 for p in "${pointers[@]}"; do
   if [[ "${p}" != *.* || "${p}" == *'*'* || "${p}" == *'['* || "${p}" == *. || "${p}" == .* ]]; then
     say BOUNDARY_CONTRACT_WIDENED "${repo_name}: '${p}' is not an exact pointer (wildcard, prefix, bracket or section name); a declaration may not grant more than it names"
