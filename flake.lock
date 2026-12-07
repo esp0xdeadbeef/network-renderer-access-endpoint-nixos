@@ -538,11 +538,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1796526298,
-        "narHash": "sha256-za8E13gvUtssLmwIXqlnz3H0CXZqO5xpcAbEWn0quN8=",
+        "lastModified": 1796619232,
+        "narHash": "sha256-+O4Y8YafDWJWPD/VrgwJ46/3C3KmLybCLfanb9wgvU8=",
         "owner": "esp0xdeadbeef",
         "repo": "network-labs",
-        "rev": "d1df2ddaa2f99186e1345cd753ebcffe2157c5d3",
+        "rev": "6e62240bfb512a6be2bfd4ea4628f1d07496926f",
         "type": "github"
       },
       "original": {
