@@ -210,11 +210,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1796723540,
-        "narHash": "sha256-7553ey9NI0IdGfnrmvlxQ0jRU+PZRrlCPdueQBklvuE=",
+        "lastModified": 1796790679,
+        "narHash": "sha256-zG3he1w0Z17WlPF3FKtmcUpDUboRbj5eRtsn8sPN2bo=",
         "owner": "esp0xdeadbeef",
         "repo": "network-control-plane-model",
-        "rev": "bbb467342ab8569e34179b3f93941019b1dd8048",
+        "rev": "311647642674e61214bd2917ef0ef2a603bcecad",
         "type": "github"
       },
       "original": {
@@ -538,11 +538,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1796696190,
-        "narHash": "sha256-rB86bRVLo/jELLcm6yB3TNNAJv3p/+/jz5z/ivq4+1o=",
+        "lastModified": 1796791311,
+        "narHash": "sha256-HHm5ooZpKuZjku+vpIZoTmPsNUcx5r9EgtnIub7gZtE=",
         "owner": "esp0xdeadbeef",
         "repo": "network-labs",
-        "rev": "6f31ce8590cf1346ceca2843523b0f798d0246ed",
+        "rev": "029b57c694932c0ee8a78882a724c84642b2a791",
         "type": "github"
       },
       "original": {
@@ -1555,11 +1555,11 @@
     },
     "nixpkgs_4": {
       "locked": {
-        "lastModified": 1796087880,
-        "narHash": "sha256-P2MPChVGraSc3Lt8RCUpTwu07reSinLxqmVV/rzq2io=",
+        "lastModified": 1796541329,
+        "narHash": "sha256-MUOpxIfAgUwK21CCfOOVW5fUuVQZp0NF0aIqd5iCPYA=",
         "owner": "NixOS",
         "repo": "nixpkgs",
-        "rev": "c555305170f8bdcc9d420912c04cdf3d6d61d08c",
+        "rev": "f13cc2263db2091fb4650f8029eb334455cbde33",
         "type": "github"
       },
       "original": {
