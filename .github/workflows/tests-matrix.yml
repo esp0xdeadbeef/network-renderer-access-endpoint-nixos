@@ -2311,6 +2311,25 @@ jobs:
           set -euo pipefail
           workspace="$(dirname "$GITHUB_WORKSPACE")"
 
+          # THE SIBLING WARM ASKS FOR A SYSTEM, SO THIS STEP MUST NAME ONE.
+          #
+          # The warm below evaluates `.inputs.nixpkgs.legacyPackages.<system>`.
+          # This step has `set -u`, and run 47419584907 therefore printed
+          #
+          #   line 168: system: unbound variable
+          #
+          # once per sibling. The expansion failed inside the command
+          # substitution, `|| sib_drv=""` swallowed it, and no sibling stdenv
+          # was warmed -- so the tests later evaluated a cold sibling nixpkgs
+          # inside the closed-store namespace. Derive the system once, here,
+          # with the same lock-file read-only evaluation the other warm steps
+          # use; a failure is a setup failure, not a silent skip.
+          system="$(nix eval --no-write-lock-file --impure --raw --expr builtins.currentSystem)"
+          if [[ -z "${system}" ]]; then
+            echo "::error::could not determine the system for the sibling stdenv warm"
+            exit 1
+          fi
+
           # NO `nix flake lock` here.
           #
           # Three of these repositories gitignore `flake.lock` (measured:
