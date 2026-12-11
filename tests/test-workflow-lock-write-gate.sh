@@ -74,12 +74,12 @@ PY
 
 # THE ACTUAL DRIFT JOB IS THE SUBJECT, NOT ONLY THE GATE.
 #
-# Run 46285579081 failed after the drift job's "Refresh the pins" step ran a
-# bare `nix flake update`, rewriting the tracked flake.lock, and the next step
-# evaluated that rewritten file. The gate above refuses such a command, but a
-# future edit could keep the scratch update and drop `--reference-lock-file`:
-# the job would then evaluate the committed pins and report no drift. Assert
-# both halves on the owning workflow itself.
+# Runs 46283692086 and 46285579081 failed after the drift job's "Refresh the
+# pins" step ran a bare `nix flake update`, rewriting the tracked flake.lock,
+# and the next step evaluated that rewritten file. The gate above refuses such
+# a command, but a future edit could keep the scratch update and drop
+# `--reference-lock-file`: the job would then evaluate the committed pins and
+# report no drift. Assert both halves on the owning workflow itself.
 python3 - "${workflow}" <<'PY'
 import pathlib
 import re
@@ -182,6 +182,43 @@ print(
     "PASS drift-lock-readonly: "
     f"{refresh_target} refreshed and referenced, tracked flake.lock untouched"
 )
+
+# THE COMMITTED-PINS GATE IS THE OTHER HALF.
+#
+# Run 46283692086's drift job evaluated the lock its previous step had
+# rewritten. The fix made both `nix flake check` calls read-only; assert the
+# same on the flake-check job so a future edit cannot drop the flag there while
+# the drift test still guards only its own step.
+try:
+    check_start = lines.index("  flake-check:")
+except ValueError:
+    raise SystemExit("workflow has no flake-check job")
+check_end = len(lines)
+for i in range(check_start + 1, len(lines)):
+    if re.match(r"^  [A-Za-z0-9_-]+:\s*$", lines[i]):
+        check_end = i
+        break
+check_steps = {}
+name = None
+for line in lines[check_start:check_end]:
+    match = re.match(r'^      - name: "(.*)"\s*$', line)
+    if match:
+        name = match.group(1)
+        check_steps[name] = []
+    elif name is not None:
+        check_steps[name].append(line)
+
+committed = "\n".join(check_steps.get("Check flake outputs (committed pins)", []))
+if not committed:
+    raise SystemExit('flake-check has no "Check flake outputs (committed pins)" step')
+if not re.search(r"\bnix\s+flake\s+check\b", committed):
+    raise SystemExit("flake-check's committed-pins step does not run nix flake check")
+if "--no-write-lock-file" not in committed:
+    raise SystemExit(
+        "flake-check's committed-pins step is not lock-file read-only; "
+        "a warm-cache evaluation could rewrite flake.lock"
+    )
+print("PASS committed-pins-lock-readonly: flake-check evaluates with --no-write-lock-file")
 PY
 
 workspace="${tmp_dir}/workspace"
@@ -284,6 +321,25 @@ run_gate "scratch output lock" pass
 write_workflow '      - run: |
           nix flake lock --output-lock-file "${RUNNER_TEMP}/flake-today.lock"'
 run_gate "scratch output lock on flake lock" pass
+
+# A CHECK IS NOT EXEMPT. With a stale or absent lock it refreshes the tracked
+# file from the warm cache, which is what made run 46283692086 evaluate a lock
+# its previous step had just rewritten. Both gate jobs must be read-only.
+write_workflow '      - run: |
+          nix flake check --no-build'
+run_gate "bare nix flake check" fail "can refresh the tracked lock"
+
+write_workflow '      - run: |
+          nix flake check --no-write-lock-file --no-build'
+run_gate "read-only nix flake check" pass
+
+write_workflow '      - run: |
+          nix flake check --output-lock-file "${RUNNER_TEMP}/flake-today.lock" --no-build'
+run_gate "scratch output lock on flake check" pass
+
+write_workflow '      - run: |
+          nix flake check --output-lock-file flake.lock --no-build'
+run_gate "flake check with a tracked output lock" fail "can refresh the tracked lock"
 
 # `nix flake update/lock` rejects --no-write-lock-file, so it is not an
 # equivalent read-only spelling for those subcommands.
@@ -418,4 +474,4 @@ write_workflow '      - run: |
           nix flake update --output-lock-file "${RUNNER_TEMP}/flake-today.lock"; nix flake lock'
 run_gate "second flake lock does not inherit the first command scratch lock" fail "writes the tracked lock"
 
-echo "PASS workflow lock-write gate rejects bare flake update/lock, unlockable path overrides, cross-command flag donation, and lock copies"
+echo "PASS workflow lock-write gate rejects bare flake update/lock/check, unlockable path overrides, cross-command flag donation, and lock copies"

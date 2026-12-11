@@ -383,6 +383,28 @@ jobs:
                           f"{line}: --output-lock-file points at the tracked "
                           f"flake.lock; write it outside the checkout"
                       )
+          # A CHECK CAN WRITE THE LOCK TOO. Run 46283692086's drift job ran
+          # `nix flake check --no-build` after rewriting the tracked lock, and
+          # the committed-pins gate is the other check in this workflow. A check
+          # with a stale or absent lock refreshes it from the warm cache, so it
+          # is read-only by flag or by a scratch --output-lock-file, exactly like
+          # an update.
+          for m in re.finditer(
+              r'^\s*(?:(?:sudo|command|env)\b[^\n]*?\s+)?(?:[^\s/]*/)*nix\b[^\n]*?\bflake\s+check\b([^\n]*)$',
+              command_text,
+              re.M,
+          ):
+              line = m.group(0).strip()
+              rest = m.group(1)
+              if re.search(r'--no-write-lock-file\b', line):
+                  continue
+              outputs = output_lock_targets(rest)
+              if outputs and all(not is_tracked_lock(target) for target in outputs):
+                  continue
+              failures.append(
+                  f"{line}: flake check can refresh the tracked lock; "
+                  f"add --no-write-lock-file (or a scratch --output-lock-file)"
+              )
           # A PATH INPUT OVERRIDE IS THE OTHER FLAG-SENSITIVE WRITE. A path flake
           # or an override-input path can resolve its inputs from the warm cache
           # and refresh flake.lock even while the network is closed, so the
