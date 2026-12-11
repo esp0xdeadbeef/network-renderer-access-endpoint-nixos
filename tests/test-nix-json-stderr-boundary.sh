@@ -126,7 +126,25 @@ for path in sorted((root / "tests").rglob("*.sh")):
     text = path.read_text(errors="replace")
     # Join a shell continuation so a command split across lines is judged whole.
     text = re.sub(r"\\\n[ \t]*", " ", text)
+    # A HEREDOC FED TO python3 IS NOT SHELL. The static workflow assertions keep
+    # their patterns and messages in Python strings: `system="$(nix eval ...)"`
+    # is workflow text they inspect, not a command this suite runs. Judging that
+    # source as a shell command produced a false positive when the sibling-warm
+    # assertion was added (run 48891605847). A file-level exemption would stop
+    # scanning real shell lines in those files, so skip only the body a Python
+    # interpreter reads; shell heredocs and ordinary command lines stay scanned.
+    heredoc_end = None
     for lineno, line in enumerate(text.splitlines(), 1):
+        if heredoc_end is not None:
+            if line.strip() == heredoc_end:
+                heredoc_end = None
+            continue
+        opener = re.search(
+            r"<<-?\s*['\"]?([A-Za-z_][A-Za-z0-9_]*)['\"]?", line
+        )
+        if opener and re.search(r"\bpython[0-9.]*\b", line[:opener.start()]):
+            heredoc_end = opener.group(1)
+            continue
         stripped = line.lstrip()
         if not stripped or stripped.startswith("#"):
             continue
