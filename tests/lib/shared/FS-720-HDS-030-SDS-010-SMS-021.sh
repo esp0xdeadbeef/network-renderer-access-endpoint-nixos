@@ -38,6 +38,20 @@ cd "${repo_root}"
 tmp_dir="$(mktemp -d)"
 trap 'rm -rf "${tmp_dir}"' EXIT
 
+# STDOUT IS THE ARTIFACT; STDERR IS DIAGNOSTICS.
+#
+# The behavioral cases used `nix eval --json ... 2>&1 | grep -vF "you don't have
+# Internet access"`: a warning whitelist, not a stream boundary. Any other Nix
+# diagnostic (a dirty Git tree, a substitution progress line, a renamed offline
+# warning) still entered the JSON and `jq` reported
+#
+#   jq: parse error: Invalid numeric literal at line 1, column 8
+#
+# which the case then reported as a renderer failure. The helper keeps stderr in
+# a scratch file and prints it only when the evaluation fails.
+# shellcheck source=/dev/null
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/nix-json.sh"
+
 all_checks_passed=true
 
 # Production source files to scan (pure Nix repo — no Python)
@@ -605,7 +619,7 @@ in
 }
 NIXEOF
 
-B1_JSON=$(nix eval --impure --json -f "${SCRATCH}/b1-positive.nix" 2>&1 | grep -vF "you don't have Internet access") || {
+B1_JSON=$(nix_json "${SCRATCH}/b1-positive.nix") || {
   B1_ERR="${B1_JSON}"
   echo "  FAIL: B1 — renderer evaluation failed: ${B1_ERR}"
   all_checks_passed=false
@@ -650,7 +664,7 @@ in
 }
 NIXEOF
 
-B2_JSON=$(nix eval --impure --json -f "${SCRATCH}/b2-missing-cpm-contract-gap.nix" 2>&1 | grep -vF "you don't have Internet access") || {
+B2_JSON=$(nix_json "${SCRATCH}/b2-missing-cpm-contract-gap.nix") || {
   echo "  INFO: B2 — nix eval itself failed (this is expected if flake inputs are unavailable): ${B2_JSON}"
   echo "  SKIP: B2 — falling back to source-presence verification"
   B2_JSON="{}"
@@ -685,7 +699,7 @@ in
 }
 NIXEOF
 
-B2_SRC_JSON=$(nix eval --impure --json -f "${SCRATCH}/b2-source-check.nix" 2>&1 | grep -vF "you don't have Internet access") || {
+B2_SRC_JSON=$(nix_json "${SCRATCH}/b2-source-check.nix") || {
   echo "  FAIL: B2 — source-presence nix eval failed: ${B2_SRC_JSON}"
   all_checks_passed=false
   B2_SRC_JSON="{}"
@@ -748,7 +762,7 @@ in
 }
 NIXEOF
 
-B3_JSON=$(nix eval --impure --json -f "${SCRATCH}/b3-fallback-guard.nix" 2>&1 | grep -vF "you don't have Internet access") || {
+B3_JSON=$(nix_json "${SCRATCH}/b3-fallback-guard.nix") || {
   echo "  FAIL: B3 — guard verification nix eval failed: ${B3_JSON}"
   all_checks_passed=false
   B3_JSON="{}"
@@ -820,7 +834,7 @@ in
 }
 NIXEOF
 
-B5_JSON=$(nix eval --impure --json -f "${SCRATCH}/b5-no-endpoint-profile.nix" 2>&1 | grep -vF "you don't have Internet access") || {
+B5_JSON=$(nix_json "${SCRATCH}/b5-no-endpoint-profile.nix") || {
   echo "  FAIL: B5 — no-endpoint CPM profile eval failed: ${B5_JSON}"
   all_checks_passed=false
   B5_JSON="{}"
@@ -855,7 +869,7 @@ in
 }
 NIXEOF
 
-B4_JSON=$(nix eval --impure --json -f "${SCRATCH}/b4-cpm-structure.nix" 2>&1 | grep -vF "you don't have Internet access") || {
+B4_JSON=$(nix_json "${SCRATCH}/b4-cpm-structure.nix") || {
   echo "  FAIL: B4 — structure guard nix eval failed: ${B4_JSON}"
   all_checks_passed=false
   B4_JSON="{}"

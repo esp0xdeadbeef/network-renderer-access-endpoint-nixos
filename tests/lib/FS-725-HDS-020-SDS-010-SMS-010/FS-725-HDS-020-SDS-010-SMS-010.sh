@@ -223,7 +223,7 @@ NIXEOF
   local err out rc
   err="$(mktemp)"
   set +e
-  out="$(nix eval --impure --json -f "$nixfile" 2>"$err")"
+  out="$(nix eval --no-write-lock-file --impure --json -f "$nixfile" 2>"$err")"
   rc=$?
   set -e
   if (( rc != 0 )); then
@@ -466,7 +466,7 @@ in
 NIXEOF
 
 # Try to evaluate with the poisoned inventory — should throw
-SN1_ERR="$(nix eval --impure -f "$SCRATCH/sn1-test.nix" 2>&1 || true)"
+SN1_ERR="$(nix eval --no-write-lock-file --impure -f "$SCRATCH/sn1-test.nix" 2>&1 || true)"
 
 if echo "$SN1_ERR" | grep -q "FS-725-HDS-020-SDS-010-SMS-010"; then
   if echo "$SN1_ERR" | grep -q "MGMT_BRIDGE_ENDPOINT_TRAFFIC"; then
@@ -566,7 +566,7 @@ in
   builtins.deepSeq ((moduleFn { config = { }; }).containers) true
 NIXEOF
 
-SN2_ERR="$(nix eval --impure -f "$SCRATCH/sn2-test.nix" 2>&1 || true)"
+SN2_ERR="$(nix eval --no-write-lock-file --impure -f "$SCRATCH/sn2-test.nix" 2>&1 || true)"
 
 if echo "$SN2_ERR" | grep -q "FS-725-HDS-020-SDS-010-SMS-010"; then
   if echo "$SN2_ERR" | grep -q "EMPTY_MANAGEMENT_ENDPOINT_INVENTORY"; then

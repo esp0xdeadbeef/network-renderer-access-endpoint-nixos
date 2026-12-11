@@ -46,11 +46,18 @@ nix_json_repo_root() {
 # Prints the JSON document on stdout. Nix's stderr is written to
 # `<scratch>/<fixture>.stderr` and echoed to the case's stderr only when the
 # evaluation fails, so a crash stays diagnosable and a warning stays harmless.
+#
+# `--no-write-lock-file` is part of the harness contract, not the caller's
+# choice: a path flake or an override-input path can refresh `flake.lock` from
+# the warm cache while the network is closed. Leaving that to the CI wrapper
+# means a developer run and the wrapper's own regression tests are still
+# read-write. The flag is accepted by `nix eval` and makes the evaluation
+# read-only in both environments.
 nix_json() {
   local expr="$1"
   local stash="${SCRATCH:-${TMPDIR:-/var/tmp}}"
   local err="${stash}/$(basename "${expr}" .nix).stderr"
-  if nix eval --impure --json -f "${expr}" 2>"${err}"; then
+  if nix eval --no-write-lock-file --impure --json -f "${expr}" 2>"${err}"; then
     return 0
   fi
   echo "  nix eval stderr ($(basename "${expr}")):" >&2
@@ -67,7 +74,7 @@ nix_plain() {
   local expr="$1"
   local stash="${SCRATCH:-${TMPDIR:-/var/tmp}}"
   local err="${stash}/$(basename "${expr}" .nix).stderr"
-  if nix eval --impure -f "${expr}" 2>"${err}"; then
+  if nix eval --no-write-lock-file --impure -f "${expr}" 2>"${err}"; then
     return 0
   fi
   echo "  nix eval stderr ($(basename "${expr}")):" >&2
@@ -88,7 +95,7 @@ nix_eval_stderr_once() {
   local stash="${SCRATCH:-${TMPDIR:-/var/tmp}}"
   local stem="${stash}/$(basename "${expr}" .nix)"
   local status=0
-  nix eval --impure -f "${expr}" >"${stem}.out" 2>"${stem}.stderr" || status=$?
+  nix eval --no-write-lock-file --impure -f "${expr}" >"${stem}.out" 2>"${stem}.stderr" || status=$?
   if ((status == 0)); then
     return 1
   fi
