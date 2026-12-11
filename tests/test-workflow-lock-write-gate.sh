@@ -72,6 +72,118 @@ if heredoc_end is None:
 out.write_text(textwrap.dedent('\n'.join(lines[heredoc_start + 1:heredoc_end])) + '\n')
 PY
 
+# THE ACTUAL DRIFT JOB IS THE SUBJECT, NOT ONLY THE GATE.
+#
+# Run 46285579081 failed after the drift job's "Refresh the pins" step ran a
+# bare `nix flake update`, rewriting the tracked flake.lock, and the next step
+# evaluated that rewritten file. The gate above refuses such a command, but a
+# future edit could keep the scratch update and drop `--reference-lock-file`:
+# the job would then evaluate the committed pins and report no drift. Assert
+# both halves on the owning workflow itself.
+python3 - "${workflow}" <<'PY'
+import pathlib
+import re
+import sys
+
+lines = pathlib.Path(sys.argv[1]).read_text().splitlines()
+try:
+    start = lines.index("  flake-drift:")
+except ValueError:
+    raise SystemExit("workflow has no flake-drift job")
+end = len(lines)
+for i in range(start + 1, len(lines)):
+    if re.match(r"^  [A-Za-z0-9_-]+:\s*$", lines[i]):
+        end = i
+        break
+job = lines[start:end]
+
+steps = {}
+name = None
+for line in job:
+    match = re.match(r'^      - name: "(.*)"\s*$', line)
+    if match:
+        name = match.group(1)
+        steps[name] = []
+    elif name is not None:
+        steps[name].append(line)
+
+
+def step(label):
+    if label not in steps:
+        raise SystemExit(f'flake-drift has no step named "{label}"')
+    return "\n".join(steps[label])
+
+
+refresh = step("Refresh the pins")
+evaluate = step("Evaluate against today's fleet")
+
+if not re.search(r"\bnix\s+flake\s+update\b", refresh):
+    raise SystemExit("flake-drift's Refresh the pins step does not run nix flake update")
+if "--output-lock-file" not in refresh:
+    raise SystemExit(
+        "flake-drift's Refresh the pins step writes the tracked lock; "
+        "--output-lock-file is missing"
+    )
+if not re.search(r"\bnix\s+flake\s+check\b", evaluate):
+    raise SystemExit("flake-drift's Evaluate step does not run nix flake check")
+if "--no-write-lock-file" not in evaluate:
+    raise SystemExit("flake-drift's Evaluate step is not lock-file read-only")
+if "--reference-lock-file" not in evaluate:
+    raise SystemExit("flake-drift's Evaluate step does not use today's scratch lock")
+
+# Resolve the simple shell assignments in this job so the two paths can be
+# compared without hard-coding the scratch filename.
+job_text = "\n".join(job)
+variables = dict(
+    re.findall(r'(?:^|\s)([A-Za-z_][A-Za-z0-9_]*)="([^"]*)"', job_text)
+)
+
+
+def resolve(value):
+    for _ in range(10):
+        expanded = re.sub(
+            r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}",
+            lambda match: variables.get(match.group(1), match.group(0)),
+            value,
+        )
+        if expanded == value:
+            break
+        value = expanded
+    return value
+
+
+def target(flag, text):
+    match = re.search(
+        flag + r"(?:=|\s+)(?:\"([^\"]+)\"|'([^']+)'|([^\s;\\]+))", text
+    )
+    if not match:
+        raise SystemExit(f"{flag} has no path")
+    return next(group for group in match.groups() if group)
+
+
+refresh_target = resolve(target("--output-lock-file", refresh))
+reference_target = resolve(target("--reference-lock-file", evaluate))
+
+
+def tracked(path):
+    return path == "flake.lock" or path.endswith("/flake.lock")
+
+
+if tracked(refresh_target):
+    raise SystemExit(f"flake-drift writes the tracked lock: {refresh_target}")
+if tracked(reference_target):
+    raise SystemExit(f"flake-drift reads the tracked lock: {reference_target}")
+if refresh_target != reference_target:
+    raise SystemExit(
+        "flake-drift evaluates a different lock than it refreshed: "
+        f"{reference_target!r} != {refresh_target!r}"
+    )
+print(
+    "PASS drift-lock-readonly: "
+    f"{refresh_target} refreshed and referenced, tracked flake.lock untouched"
+)
+PY
+
 workspace="${tmp_dir}/workspace"
 mkdir -p "${workspace}/.github/workflows"
 
