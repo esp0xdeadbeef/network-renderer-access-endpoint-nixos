@@ -109,7 +109,7 @@ in {
 }
 NIX
 
-json="$(RENDERER_REPO_ROOT="${repo_root}" RENDERER_TRACE_ID="${trace_id}" nix eval --impure --json -f "${eval_file}")"
+json="$(RENDERER_REPO_ROOT="${repo_root}" RENDERER_TRACE_ID="${trace_id}" nix eval --no-write-lock-file --impure --json -f "${eval_file}")"
 
 if [[ "$(jq -r '.endpointPresent' <<<"${json}")" != "true" ]]; then
   printf 'FAIL %s: harness error -- the renderer produced no endpoint container\n' "${trace_id}" >&2

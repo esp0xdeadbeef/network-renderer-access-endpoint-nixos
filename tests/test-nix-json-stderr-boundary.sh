@@ -113,12 +113,18 @@ import re
 import sys
 
 root = pathlib.Path(sys.argv[1])
-bad = []
 self_path = root / "tests" / "test-nix-json-stderr-boundary.sh"
+# This test deliberately contains unread-only commands as gate fixtures; it is
+# the one file whose `nix eval` lines are input to another assertion, not calls.
+gate_path = root / "tests" / "test-workflow-lock-write-gate.sh"
+bad = []
+missing_flag = []
+diagnostic_prefixes = {"echo", "printf", "fail", "pass", "note", "info", "warn"}
 for path in sorted((root / "tests").rglob("*.sh")):
     if path == self_path:
         continue
     text = path.read_text(errors="replace")
+    # Join a shell continuation so a command split across lines is judged whole.
     text = re.sub(r"\\\n[ \t]*", " ", text)
     for lineno, line in enumerate(text.splitlines(), 1):
         stripped = line.lstrip()
@@ -126,6 +132,14 @@ for path in sorted((root / "tests").rglob("*.sh")):
             continue
         if "nix eval" in line and "--json" in line and "2>&1" in line:
             bad.append(f"{path.relative_to(root)}:{lineno}: {line.strip()}")
+        if path == gate_path:
+            continue
+        if stripped.split(None, 1)[0] in diagnostic_prefixes:
+            continue
+        if "nix eval" in line and "--no-write-lock-file" not in line:
+            missing_flag.append(
+                f"{path.relative_to(root)}:{lineno}: {line.strip()}"
+            )
 if bad:
     print(
         "FAIL nix-json stderr boundary: a JSON evaluation merges stderr into the document:",
@@ -133,6 +147,15 @@ if bad:
     )
     for item in bad:
         print(f"  {item}", file=sys.stderr)
+    raise SystemExit(1)
+if missing_flag:
+    print(
+        "FAIL nix-json stderr boundary: a direct nix eval can refresh flake.lock:",
+        file=sys.stderr,
+    )
+    for item in missing_flag:
+        print(f"  {item}", file=sys.stderr)
+    print("  add --no-write-lock-file, or call nix_json/nix_plain", file=sys.stderr)
     raise SystemExit(1)
 PY
 

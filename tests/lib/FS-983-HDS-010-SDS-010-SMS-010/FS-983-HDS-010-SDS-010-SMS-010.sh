@@ -438,7 +438,7 @@ NIXEOF
 # so the message is read from the stream that actually carries it, instead of
 # from a merged capture that would also fold in `copying path ...` noise.
 set +e
-nix eval --impure -f "$SCRATCH/seeded-neg-n4.nix" \
+nix eval --no-write-lock-file --impure -f "$SCRATCH/seeded-neg-n4.nix" \
   >"$SCRATCH/seeded-neg-n4.out" 2>"$SCRATCH/seeded-neg-n4.stderr"
 N4_RC=$?
 set -e

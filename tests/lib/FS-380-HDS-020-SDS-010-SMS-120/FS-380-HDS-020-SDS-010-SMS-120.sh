@@ -137,7 +137,7 @@ in
 }
 NIX
 
-json="$(RENDERER_FLAKE_PATH="${RENDERER_FLAKE}" nix eval --impure --json -f "${eval_file}")"
+json="$(RENDERER_FLAKE_PATH="${RENDERER_FLAKE}" nix eval --no-write-lock-file --impure --json -f "${eval_file}")"
 
 jq -e '
   .vlan2Netdev == 2

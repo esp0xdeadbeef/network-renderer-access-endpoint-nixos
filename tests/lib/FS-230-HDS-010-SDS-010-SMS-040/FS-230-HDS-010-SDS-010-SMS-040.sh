@@ -8,7 +8,7 @@ tmp_dir="$(mktemp -d)"
 trap 'rm -rf "${tmp_dir}"' EXIT
 
 result="$({
-  REPO_ROOT="${repo_root}" nix eval --impure --json --expr '
+  REPO_ROOT="${repo_root}" nix eval --no-write-lock-file --impure --json --expr '
     let
       flake = builtins.getFlake ("path:" + builtins.getEnv "REPO_ROOT");
       lab = import (flake.inputs.network-labs + "/GAMP/SMT/FS-230-HDS-010-SDS-010-SMS-040/intent-test-clients.nix");
@@ -152,7 +152,7 @@ fi
 test ! -s "${tmp_dir}/invalid.stdout"
 ! grep -Fq '2001:db8:230' "${tmp_dir}/invalid.stderr"
 
-if REPO_ROOT="${repo_root}" nix eval --impure --expr '
+if REPO_ROOT="${repo_root}" nix eval --no-write-lock-file --impure --expr '
   let
     flake = builtins.getFlake ("path:" + builtins.getEnv "REPO_ROOT");
     module = flake.libBySystem.${builtins.currentSystem}.renderer.hostModule {

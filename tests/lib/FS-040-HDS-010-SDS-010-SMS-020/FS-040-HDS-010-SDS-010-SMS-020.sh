@@ -79,7 +79,7 @@ in
   builtins.deepSeq ((moduleFn { config = { }; }).systemd.network.networks) true
 NIXEOF
 
-SN1_ERR="$(nix eval --impure -f "$SCRATCH/sn1-test.nix" 2>&1 || true)"
+SN1_ERR="$(nix eval --no-write-lock-file --impure -f "$SCRATCH/sn1-test.nix" 2>&1 || true)"
 
 echo "SN1 error output:"
 echo "$SN1_ERR"
@@ -145,7 +145,7 @@ NIXEOF
 # STDOUT ONLY: `2>&1` put Nix's offline warning in front of the JSON and jq reported a
 # parse error, which this reported as "recovery failed" -- a wrong answer rather than
 # unparseable input. Measured in run 45987322788.
-SN1_RECOVERY="$(nix eval --impure --json -f "$SCRATCH/sn1-recovery.nix" 2>/dev/null || true)"
+SN1_RECOVERY="$(nix eval --no-write-lock-file --impure --json -f "$SCRATCH/sn1-recovery.nix" 2>/dev/null || true)"
 if echo "$SN1_RECOVERY" | jq -e '.networks > 0' >/dev/null 2>&1; then
   pass "P1 (SN1 recovery) — after removing second native attachment, renderer produces valid output ($(echo "$SN1_RECOVERY" | jq '.networks') networks)"
 else
@@ -196,7 +196,7 @@ in
   builtins.deepSeq ((moduleFn { config = { }; }).systemd.network.networks) true
 NIXEOF
 
-SN2_ERR="$(nix eval --impure -f "$SCRATCH/sn2-test.nix" 2>&1 || true)"
+SN2_ERR="$(nix eval --no-write-lock-file --impure -f "$SCRATCH/sn2-test.nix" 2>&1 || true)"
 
 echo "SN2 error output:"
 echo "$SN2_ERR"
@@ -259,7 +259,7 @@ NIXEOF
 # STDOUT ONLY: `2>&1` put Nix's offline warning in front of the JSON and jq reported a
 # parse error, which this reported as "recovery failed" -- a wrong answer rather than
 # unparseable input. Measured in run 45987322788.
-SN2_RECOVERY="$(nix eval --impure --json -f "$SCRATCH/sn2-recovery.nix" 2>/dev/null || true)"
+SN2_RECOVERY="$(nix eval --no-write-lock-file --impure --json -f "$SCRATCH/sn2-recovery.nix" 2>/dev/null || true)"
 if echo "$SN2_RECOVERY" | jq -e '.networks > 0' >/dev/null 2>&1; then
   pass "P2 (SN2 recovery) — with distinct VLAN IDs, renderer produces valid output ($(echo "$SN2_RECOVERY" | jq '.networks') networks)"
 else

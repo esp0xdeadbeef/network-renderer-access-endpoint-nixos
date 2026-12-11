@@ -166,7 +166,7 @@ in
 }
 NIXEOF
 
-  nix eval --impure --json -f "$nixfile"
+  nix eval --no-write-lock-file --impure --json -f "$nixfile"
 }
 
 echo "=== ${TEST_NAME} Construction Test ==="

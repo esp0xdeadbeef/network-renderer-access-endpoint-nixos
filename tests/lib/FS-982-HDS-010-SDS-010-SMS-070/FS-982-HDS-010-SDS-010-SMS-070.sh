@@ -29,7 +29,7 @@ echo ""
 failures=0
 
 ordering="$({
-  REPO_ROOT="${repo_root}" nix eval --impure --json --expr '
+  REPO_ROOT="${repo_root}" nix eval --no-write-lock-file --impure --json --expr '
     let
       flake = builtins.getFlake ("path:" + builtins.getEnv "REPO_ROOT");
       module = flake.libBySystem.${builtins.currentSystem}.renderer.hostModule {

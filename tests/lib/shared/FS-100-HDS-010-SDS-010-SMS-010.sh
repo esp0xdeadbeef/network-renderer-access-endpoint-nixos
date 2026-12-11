@@ -10,7 +10,7 @@ trap 'rm -rf "${tmp_dir}"' EXIT
 
 provenance_json="${tmp_dir}/provenance.json"
 
-REPO_ROOT="${repo_root}" nix eval \
+REPO_ROOT="${repo_root}" nix eval --no-write-lock-file \
   --extra-experimental-features 'nix-command flakes' \
   --impure --json --expr '
     let

@@ -11,7 +11,7 @@ trap 'rm -f "${result_json}"' EXIT
 
 NETWORK_LABS_PATH="${network_labs_path}" \
 	RENDERER_ROOT="${repo_root}" \
-	nix eval \
+	nix eval --no-write-lock-file \
 	--extra-experimental-features 'nix-command flakes' \
 	--impure \
 	--json \

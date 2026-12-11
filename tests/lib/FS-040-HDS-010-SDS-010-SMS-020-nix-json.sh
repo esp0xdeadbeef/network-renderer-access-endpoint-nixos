@@ -50,7 +50,7 @@ nix_json() {
   local expr="$1"
   local stash="${SCRATCH:-${TMPDIR:-/var/tmp}}"
   local err="${stash}/$(basename "${expr}" .nix).stderr"
-  if nix eval --impure --json -f "${expr}" 2>"${err}"; then
+  if nix eval --no-write-lock-file --impure --json -f "${expr}" 2>"${err}"; then
     return 0
   fi
   echo "  nix eval stderr ($(basename "${expr}")):" >&2
@@ -67,7 +67,7 @@ nix_plain() {
   local expr="$1"
   local stash="${SCRATCH:-${TMPDIR:-/var/tmp}}"
   local err="${stash}/$(basename "${expr}" .nix).stderr"
-  if nix eval --impure -f "${expr}" 2>"${err}"; then
+  if nix eval --no-write-lock-file --impure -f "${expr}" 2>"${err}"; then
     return 0
   fi
   echo "  nix eval stderr ($(basename "${expr}")):" >&2
@@ -88,7 +88,7 @@ nix_eval_stderr_once() {
   local stash="${SCRATCH:-${TMPDIR:-/var/tmp}}"
   local stem="${stash}/$(basename "${expr}" .nix)"
   local status=0
-  nix eval --impure -f "${expr}" >"${stem}.out" 2>"${stem}.stderr" || status=$?
+  nix eval --no-write-lock-file --impure -f "${expr}" >"${stem}.out" 2>"${stem}.stderr" || status=$?
   if ((status == 0)); then
     return 1
   fi
