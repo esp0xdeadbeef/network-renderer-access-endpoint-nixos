@@ -37,11 +37,53 @@ if not match:
         "cannot find the generated offline nix wrapper in .github/workflows/tests-matrix.yml"
     )
 
+raw = match.group(1)
+# THE HEREDOC IS UNQUOTED. A literal backtick or command substitution in the
+# wrapper body is evaluated by the step that writes the file, not by the test
+# that runs it. That produced `flake: command not found` and executed the text of
+# a comment as a command in run 48847461688. The body must escape both forms.
+if re.search(r'(?<!\\)`', raw):
+    raise SystemExit(
+        "the wrapper heredoc has an unescaped backtick; the generation step would "
+        "execute the comment text instead of writing it to the wrapper"
+    )
+if re.search(r'(?<!\\)\$\(', raw):
+    raise SystemExit(
+        "the wrapper heredoc has an unescaped command substitution; the generation "
+        "step would execute it instead of writing it to the wrapper"
+    )
+if re.search(r'(?<!\\)\$[0-9]', raw):
+    raise SystemExit(
+        "the wrapper heredoc has an unescaped positional parameter; the generation "
+        "step would expand it instead of writing the comment to the wrapper"
+    )
+
+# THE TEST STEP USES NIX_NETNS, NOT THE STEP-LOCAL $GITHUB_ENV FILE. That prefix
+# was built before this wrapper existed, so it must be rewritten here with the
+# wrapper first in its baked PATH. Reading $GITHUB_ENV in this step would find a
+# fresh, empty file and silently skip the assertion.
+if re.search(r'NIX_NETNS[^\n]*sed[^\n]*GITHUB_ENV', text):
+    raise SystemExit(
+        "the wrapper step reads NIX_NETNS from the step-local GITHUB_ENV file; "
+        "the assertion would be skipped"
+    )
+if 'netns="${NIX_NETNS:-}"' not in text:
+    raise SystemExit("the wrapper step does not read the exported NIX_NETNS prefix")
+if 'netns="${netns/env PATH=/env PATH=${wrapper_dir}:}"' not in text:
+    raise SystemExit(
+        "the wrapper step does not put the wrapper first in the namespace PATH"
+    )
+if not re.search(r"printf 'NIX_NETNS=%s\\n' \"\$\{netns\}\" >> \"\$GITHUB_ENV\"", text):
+    raise SystemExit(
+        "the wrapper step does not publish the rewritten NIX_NETNS for the test step"
+    )
+
 # The wrapper is written by an unquoted heredoc: `\$` and `\"` are escapes that
-# the step shell removes, while ${real_nix} is the one value it expands. Keep the
-# same conversion here, then make the real nix path injectable for the fake.
-body = textwrap.dedent(match.group(1))
-body = body.replace(r'\$', '$').replace(r'\"', '"')
+# the step shell removes, while ${real_nix} is the one value it expands. Escaped
+# backticks in comments are literal there too. Keep the same conversion here,
+# then make the real nix path injectable for the fake.
+body = textwrap.dedent(raw)
+body = body.replace(r'\$', '$').replace(r'\"', '"').replace(r'\`', '`')
 body = re.sub(
     r'^real_nix="\$\{real_nix\}"$',
     'real_nix="${FAKE_REAL_NIX:?}"',
