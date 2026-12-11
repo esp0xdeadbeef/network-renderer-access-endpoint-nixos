@@ -66,11 +66,22 @@ for repository in "${repositories[@]}"; do
   #
   # `*.lock` is no longer excluded: a `flake.lock` that pins a private repository would
   # carry its name in the URL, which is exactly the leak this guard exists for.
+  #
+  # THE SEARCH RUNS IN THE REPOSITORY IT IS JUDGING. `git ls-files` emits
+  # repository-relative paths, so a `cd` around only the file list would make
+  # ripgrep resolve those paths against the caller's directory. That is exactly
+  # how run 46199602798 passed locally and failed in CI: the pinned sibling's
+  # `scripts/controlled-document-language.sh` carried the private name, but the
+  # scan searched this repository's `scripts/` and reported no hit. Keep the
+  # listing and the search in the same subshell.
   scan_repository() {
     local repository="$1" private="$2"
     if git -C "${repository}" rev-parse --git-dir >/dev/null 2>&1; then
-      ( cd "${repository}" && git ls-files -z ) \
-        | xargs -0 -r "${RG:-rg}" -n --no-messages --fixed-strings -- "${private}" --
+      (
+        cd "${repository}" || exit 1
+        git ls-files -z \
+          | xargs -0 -r "${RG:-rg}" -n --no-messages --fixed-strings -- "${private}" --
+      )
     else
       "${RG:-rg}" -n --hidden --no-messages --glob '!**/.git/**' \
         --fixed-strings -- "${private}" "${repository}" || true
