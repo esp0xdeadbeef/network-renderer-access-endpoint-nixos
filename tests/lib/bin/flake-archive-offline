@@ -23,17 +23,30 @@
 set -euo pipefail
 
 ref=""
-for arg in "$@"; do
-  case "${arg}" in
-    path:*) ref="${arg}" ;;
+args=("$@")
+for ((i = 0; i < ${#args[@]}; i++)); do
+  case "${args[$i]}" in
+    # The URL after an override belongs to that override, not to the flake the
+    # caller asked about. Skipping it keeps a `--override-input name path:...`
+    # from being mistaken for the main flake reference.
+    --override-input) ((i += 2)) ;;
+    # `--override-input=name URL` has the URL in the next argument, so consume
+    # it too; otherwise a call that puts the main ref first and the override
+    # second would answer for the override checkout instead of the flake asked
+    # about. Both spellings must stay lock-file read-only on the fallback path.
+    --override-input=*) ((i += 1)) ;;
+    path:*) ref="${args[$i]}" ;;
     --json|--no-write-lock-file|--no-update-lock-file) ;;
     "") ;;
   esac
 done
-[[ -n "${ref}" ]] || exec nix flake archive "$@"
+# The fallback is still a test-time evaluation; it must not write a lock file. A
+# path input override in the caller's arguments is exactly the case where Nix would
+# otherwise refresh flake.lock, and this helper is the offline path.
+[[ -n "${ref}" ]] || exec nix flake archive --no-write-lock-file "$@"
 
 root="${ref#path:}"
-[[ -d "${root}" ]] || exec nix flake archive "$@"
+[[ -d "${root}" ]] || exec nix flake archive --no-write-lock-file "$@"
 parent="$(cd "${root}/.." && pwd)"
 
 missing=0
@@ -77,11 +90,11 @@ if (( missing > 0 )); then
   # THIS repository's nixpkgs -- already in the store, because the warm step put it
   # there -- keeps the evaluation offline. The alternative is a network fetch for a
   # nixpkgs the test does not assert anything about.
-  repo_nixpkgs="$(nix eval --offline --raw --impure \
+  repo_nixpkgs="$(nix eval --offline --no-write-lock-file --raw --impure \
     --expr "(builtins.getFlake \"path:${root}\").inputs.nixpkgs.outPath" 2>/dev/null || true)"
   if [[ -z "${repo_nixpkgs}" ]]; then
     printf 'flake-archive-offline: %s input(s) have no sibling checkout and the repository nixpkgs could not be read; falling back\n' "${missing}" >&2
-    exec nix flake archive "$@"
+    exec nix flake archive --no-write-lock-file "$@"
   fi
   json="$(python3 - "${json}" "${repo_nixpkgs}" "${parent}" "${root}" <<'PY'
 import json, pathlib, sys

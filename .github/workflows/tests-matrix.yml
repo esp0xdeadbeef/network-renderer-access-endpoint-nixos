@@ -255,6 +255,176 @@ jobs:
           if "list" not in jobs.get("test", {}).get("needs", []):
               failures.append("test does not declare `needs: list`")
 
+          # --- 3. no workflow step writes the tracked lock ---------------------------
+          # A drift check needs today's GRAPH, not a modified file in the checkout.
+          # `nix flake update` writes flake.lock; `--output-lock-file` puts it in
+          # scratch instead. Copying a lock into a sibling is the same write. Both
+          # are the invariant this workflow's test jobs already assert at run time,
+          # moved to a static gate so a regression fails before any job runs.
+          # FIND THE COMMAND BEHIND A WRAPPER, NOT ONLY AT COLUMN ZERO. The
+          # first version matched a bare `nix flake update` line, so
+          # `sudo nix flake update`, `env NIX_CONFIG=... nix flake lock`, and an
+          # absolute `/nix/.../bin/nix` spelling slipped past the gate even though
+          # they write the same tracked lock. The optional prefix is deliberately
+          # small (sudo/command/env or a path), not a general shell parser: the
+          # gate stays static and fails closed on the command it can prove.
+          output_lock_re = re.compile(
+              r"--output-lock-file(?:=|\s+)(?:\"([^\"]+)\"|'([^']+)'|([^\s;]+))"
+          )
+
+          def output_lock_targets(value):
+              return [
+                  next(group for group in match.groups() if group)
+                  for match in output_lock_re.finditer(value)
+              ]
+
+          def is_tracked_lock(target):
+              # `flake.lock`, `./flake.lock`, and `../network-sibling/flake.lock`
+              # all name the file this gate protects. A scratch path does not.
+              return target == 'flake.lock' or target.endswith('/flake.lock')
+
+          # A SHELL COMMAND MAY CONTINUE ON THE NEXT PHYSICAL LINE. A trailing
+          # backslash joins the lines when the step runs, but scanning the raw
+          # YAML sees `nix eval \` and `--override-input ...` as separate lines,
+          # neither of which contains both tokens. The first version of the
+          # path-override check passed exactly that command. Join only the
+          # backslash-newline the shell itself joins; everything else is left
+          # byte-for-byte as written.
+          command_text = re.sub(r'\\\n[ \t]*', ' ', text)
+          # A COMMENT IS NOT A FLAG. The lock commands live in shell steps, so a
+          # trailing comment can name --no-write-lock-file while the command the
+          # shell runs does not carry it. Strip comments from the scanned text so
+          # the gate reads the command, not the explanation beside it. The
+          # pattern only treats `#` at the start of a word as a comment, which
+          # leaves URL fragments such as `.#check` and `path:...#apps` alone.
+          command_text = re.sub(r'(?m)(^|[ \t])#.*$', r'\1', command_text)
+          # A LINE CAN HOLD MORE THAN ONE COMMAND. `;`, `&&`, and `||` end a
+          # simple command, so a read-only flag or a scratch --output-lock-file
+          # on the second command must not satisfy the check for the first. The
+          # gate judged the whole line, so
+          #
+          #   nix eval --override-input child path:... .#check; echo --no-write-lock-file
+          #
+          # passed while the override ran without the flag. Split each physical
+          # line into the simple commands the shell will run, leaving separators
+          # inside quotes (Nix expressions, JSON, paths) untouched.
+          def simple_commands(value):
+              commands = []
+              for physical in value.splitlines():
+                  buf = []
+                  quote = None
+                  escaped = False
+                  i = 0
+                  while i < len(physical):
+                      ch = physical[i]
+                      if escaped:
+                          buf.append(ch)
+                          escaped = False
+                          i += 1
+                          continue
+                      if quote is not None:
+                          buf.append(ch)
+                          if ch == quote:
+                              quote = None
+                          elif ch == '\\' and quote == '"':
+                              escaped = True
+                          i += 1
+                          continue
+                      if ch in "'\"":
+                          quote = ch
+                          buf.append(ch)
+                          i += 1
+                          continue
+                      if ch == '\\':
+                          buf.append(ch)
+                          escaped = True
+                          i += 1
+                          continue
+                      if ch in ';&|':
+                          command = ''.join(buf).strip()
+                          if command:
+                              commands.append(command)
+                          buf = []
+                          if i + 1 < len(physical) and physical[i + 1] == ch and ch in '&|':
+                              i += 2
+                          else:
+                              i += 1
+                          continue
+                      buf.append(ch)
+                      i += 1
+                  command = ''.join(buf).strip()
+                  if command:
+                      commands.append(command)
+              return commands
+
+          command_text = '\n'.join(simple_commands(command_text))
+
+          for m in re.finditer(
+              r'^\s*(?:(?:sudo|command|env)\b[^\n]*?\s+)?(?:[^\s/]*/)*nix\b[^\n]*?\bflake\s+(?:update|lock)\b([^\n]*)$',
+              command_text,
+              re.M,
+          ):
+              line = m.group(0).strip()
+              rest = m.group(1)
+              # `nix flake update/lock` does not accept --no-write-lock-file; the
+              # read-only spelling is --output-lock-file. Requiring the output
+              # path also catches `--output-lock-file flake.lock`, which would
+              # write the very file this gate exists to protect.
+              outputs = output_lock_targets(rest)
+              if not outputs:
+                  failures.append(
+                      f"{line}: flake update/lock writes the tracked lock; "
+                      f"write a scratch lock with --output-lock-file"
+                  )
+                  continue
+              for target in outputs:
+                  if is_tracked_lock(target):
+                      failures.append(
+                          f"{line}: --output-lock-file points at the tracked "
+                          f"flake.lock; write it outside the checkout"
+                      )
+          # A PATH INPUT OVERRIDE IS THE OTHER FLAG-SENSITIVE WRITE. A path flake
+          # or an override-input path can resolve its inputs from the warm cache
+          # and refresh flake.lock even while the network is closed, so the
+          # command must be read-only by flag. This is the workflow-layer half of
+          # the same invariant the offline wrapper enforces at run time; the
+          # post-run assertion still catches anything this static pass cannot see.
+          for m in re.finditer(
+              r'^\s*(?:(?:sudo|command|env)\b[^\n]*?\s+)?(?:[^\s/]*/)*nix\b[^\n]*--override-input[^\n]*$',
+              command_text,
+              re.M,
+          ):
+              line = m.group(0).strip()
+              if re.search(r'--no-write-lock-file', line):
+                  continue
+              # --output-lock-file is the other read-only spelling, but only when
+              # it points at scratch. The flag's presence alone is not enough:
+              # `--output-lock-file flake.lock` writes the tracked file.
+              outputs = output_lock_targets(line)
+              if not outputs:
+                  failures.append(
+                      f"{line}: path input override can refresh flake.lock; "
+                      f"add --no-write-lock-file (or a scratch --output-lock-file)"
+                  )
+                  continue
+              for target in outputs:
+                  if is_tracked_lock(target):
+                      failures.append(
+                          f"{line}: --output-lock-file points at the tracked "
+                          f"flake.lock; write it outside the checkout"
+                      )
+          # `cp` IS NOT ALWAYS AT COLUMN ZERO EITHER. `sudo cp`, `env ... cp`,
+          # `command ... cp`, and an absolute path reach the same binary and write
+          # the same destination, so the wrapper prefix is part of the command.
+          for m in re.finditer(
+              r'^\s*(?:(?:sudo|command|env)\b[^\n]*?\s+)?(?:[^\s/]*/)*cp\s+[^\n#]*flake\.lock[^\n#]*$',
+              command_text,
+              re.M,
+          ):
+              failures.append(
+                  f"{m.group(0).strip()}: copying a lock into a checkout is a lock write"
+              )
+
           if failures:
               print("FAIL FLAKE-GATE: the workflow does not gate tests behind the flake check", file=sys.stderr)
               for f in failures:
@@ -371,7 +541,7 @@ jobs:
       # The pins the commit SHIPS. This is the blocking gate: a commit that does not
       # evaluate with its own lock is not a commit whose tests mean anything.
       - name: "Check flake outputs (committed pins)"
-        run: nix flake check --no-build -L --show-trace
+        run: nix flake check --no-write-lock-file --no-build -L --show-trace
 
   # Drift is a GATE.
   #
@@ -477,10 +647,18 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          nix flake update
-          git --no-pager diff --stat -- flake.lock || true
+          # `nix flake update` writes flake.lock; `--output-lock-file` puts it in
+          # scratch instead. The gate only needs today's GRAPH, not a modified file.
+          today_lock="${RUNNER_TEMP}/flake-today.lock"
+          nix flake update --output-lock-file "${today_lock}"
+          git --no-pager diff --no-index --stat -- flake.lock "${today_lock}" || true
       - name: "Evaluate against today's fleet"
-        run: nix flake check --no-build -L --show-trace
+        shell: bash
+        run: |
+          set -euo pipefail
+          nix flake check --no-write-lock-file \
+            --reference-lock-file "${RUNNER_TEMP}/flake-today.lock" \
+            --no-build -L --show-trace
 
   list:
     name: "list tests"
@@ -647,7 +825,7 @@ jobs:
         shell: bash
         run: |
           set -uo pipefail
-          system="$(nix eval --impure --raw --expr builtins.currentSystem)"
+          system="$(nix eval --no-write-lock-file --impure --raw --expr builtins.currentSystem)"
           # NOT EVERY REPOSITORY DECLARES APPS.
           #
           # Four of the twelve produce data files rather than programs
@@ -660,7 +838,7 @@ jobs:
           #
           # which meant those repositories ran no tests at all. "No apps" is a fact
           # about the repository, not a cache failure.
-          mapfile -t apps < <(nix eval --json --impure "path:${PWD}#apps.${system}" \
+          mapfile -t apps < <(nix eval --no-write-lock-file --json --impure "path:${PWD}#apps.${system}" \
             --apply builtins.attrNames 2>/dev/null | jq -r '.[]?' 2>/dev/null || true)
           if (( ${#apps[@]} == 0 )); then
             echo "PASS WARM-APPS: this repository declares no apps; nothing to warm"
@@ -703,7 +881,7 @@ jobs:
             #
             # So the warm step asks for the app the same way a test does: through the
             # flake reference `.#<app>`, from the repository root.
-            nix eval --raw "path:${PWD}#apps.${system}.${app}.program" \
+            nix eval --no-write-lock-file --raw "path:${PWD}#apps.${system}.${app}.program" \
               --apply 'p: builtins.head (builtins.filter (n: builtins.match ".*\.drv" n != null) (builtins.attrNames (builtins.getContext p)))' \
               > "${RUNNER_TEMP}/app-drv.txt" || {
               echo "::error::${app}: its program is not produced by a derivation"
@@ -727,7 +905,7 @@ jobs:
               exit 1
             }
             echo "  outputs: $(tr '\n' ' ' < "${RUNNER_TEMP}/app-out.txt")"
-            echo "  sourceInfo: $(nix eval --impure --raw --expr "let f = builtins.getFlake \"path:${PWD}\"; in builtins.toJSON (f.sourceInfo or {})" 2>/dev/null)"
+            echo "  sourceInfo: $(nix eval --no-write-lock-file --impure --raw --expr "let f = builtins.getFlake \"path:${PWD}\"; in builtins.toJSON (f.sourceInfo or {})" 2>/dev/null)"
             echo "  worktree: $(git status --porcelain --untracked-files=all | wc -l) changed path(s)"
             printf '%s\n' "${drv}" >> "${RUNNER_TEMP}/app-drvs.txt"
             cat "${RUNNER_TEMP}/app-out.txt" >> "${RUNNER_TEMP}/app-outs.txt"
@@ -752,7 +930,7 @@ jobs:
         shell: bash
         run: |
           set -uo pipefail
-          if nix flake archive --json "path:${PWD}" > "${RUNNER_TEMP}/flake-archive.json" 2>"${RUNNER_TEMP}/archive.err"; then
+          if nix flake archive --no-write-lock-file --json "path:${PWD}" > "${RUNNER_TEMP}/flake-archive.json" 2>"${RUNNER_TEMP}/archive.err"; then
             count="$(jq -r '[.. | .path? // empty] | unique | length' "${RUNNER_TEMP}/flake-archive.json" 2>/dev/null || echo 0)"
             echo "PASS WARM-INPUTS: ${count} input source(s) from this repository's lock"
             jq -r '[.. | .path? // empty] | unique | .[]' "${RUNNER_TEMP}/flake-archive.json" \
@@ -777,15 +955,15 @@ jobs:
         shell: bash
         run: |
           set -uo pipefail
-          system="$(nix eval --impure --raw --expr builtins.currentSystem)"
-          if nix print-dev-env ".#devShells.${system}.default" > "${RUNNER_TEMP}/dev-env.txt" 2>"${RUNNER_TEMP}/dev-env.err"; then
+          system="$(nix eval --no-write-lock-file --impure --raw --expr builtins.currentSystem)"
+          if nix print-dev-env --no-write-lock-file ".#devShells.${system}.default" > "${RUNNER_TEMP}/dev-env.txt" 2>"${RUNNER_TEMP}/dev-env.err"; then
             shell_path="$(grep -m1 "^PATH='" "${RUNNER_TEMP}/dev-env.txt" | sed "s/^PATH='//; s/'$//")"
             echo "PASS PREPARE-ENV: the devShell environment is built"
             printf '  PATH entries: %s\n' "$(printf '%s' "${shell_path}" | tr ':' '\n' | grep -c . || true)"
             printf '%s\n' "${shell_path}" > "${RUNNER_TEMP}/dev-shell-path.txt"
             # The env derivation is what has to travel: the shell marker alone does not
             # contain it. Its closure is every tool the suites run.
-            env_drv="$(nix eval --raw --impure ".#devShells.${system}.default.drvPath" 2>/dev/null)" || env_drv=""
+            env_drv="$(nix eval --no-write-lock-file --raw --impure ".#devShells.${system}.default.drvPath" 2>/dev/null)" || env_drv=""
             if [[ -n "${env_drv}" ]]; then
               # A mkShell output is a MARKER, not a valid store path: asking for its
               # outputs and exporting them fails with "path ... is not valid". Only
@@ -833,7 +1011,7 @@ jobs:
           # After the pin work every repository resolves ONE nixpkgs, so an input stdenv
           # that differs is a foreign pin -- the very thing the pin gate forbids. It is
           # reported, not built.
-          root_drv="$(nix eval --raw --impure \
+          root_drv="$(nix eval --no-write-lock-file --raw --impure \
             --expr "let f = builtins.getFlake \"path:${PWD}\"; in f.inputs.nixpkgs.legacyPackages.\"${system}\".stdenv.drvPath" 2>/dev/null || true)"
           # The count is a safety valve, not the real guard: the wall-clock budget above
           # is what keeps this bounded. A graph this size has more distinct nixpkgs than
@@ -860,10 +1038,10 @@ jobs:
               # survived even with three stdenvs already realised.
               # `--expr`, or `nix eval` treats the string as a FILE and fails with
               # "getting status of .../let f = builtins.getFlake ...: No such file".
-              input_drv="$(nix eval --impure --raw --expr \
+              input_drv="$(nix eval --no-write-lock-file --impure --raw --expr \
                 "let f = builtins.getFlake \"path:${input_path}\"; in f.inputs.nixpkgs.legacyPackages.\"${system}\".stdenv.drvPath" 2>/dev/null \
-                || nix eval --raw --impure "path:${input_path}#legacyPackages.${system}.stdenv.drvPath" 2>/dev/null \
-                || nix eval --raw --impure "path:${input_path}#packages.${system}.stdenv.drvPath" 2>/dev/null \
+                || nix eval --no-write-lock-file --raw --impure "path:${input_path}#legacyPackages.${system}.stdenv.drvPath" 2>/dev/null \
+                || nix eval --no-write-lock-file --raw --impure "path:${input_path}#packages.${system}.stdenv.drvPath" 2>/dev/null \
                 || true)"
               [[ -n "${input_drv}" ]] || continue
               if [[ -n "${root_drv}" && "${input_drv}" != "${root_drv}" ]]; then
@@ -921,7 +1099,7 @@ jobs:
               (( SECONDS - apps_started < apps_budget )) || { echo "  input app time budget reached"; break; }
               while read -r in_app; do
                 [[ -n "${in_app}" ]] || continue
-                in_drv="$(nix eval --impure --raw "path:${input_path}#apps.${system}.${in_app}.program" \
+                in_drv="$(nix eval --no-write-lock-file --impure --raw "path:${input_path}#apps.${system}.${in_app}.program" \
                   --apply 'p: builtins.head (builtins.filter (n: builtins.match ".*\\.drv" n != null) (builtins.attrNames (builtins.getContext p)))' 2>/dev/null)" || continue
                 if nix-store -r "${in_drv}" > /dev/null 2>&1; then
                   while read -r o; do
@@ -931,7 +1109,7 @@ jobs:
                   printf '  input app realised: %s %s\n' "$(basename "${input_path}")" "${in_app}"
                   apps_done=$((apps_done + 1))
                 fi
-              done < <(nix eval --json --impure "path:${input_path}#apps.${system}" \
+              done < <(nix eval --no-write-lock-file --json --impure "path:${input_path}#apps.${system}" \
                          --apply builtins.attrNames 2>/dev/null | jq -r '.[]?' 2>/dev/null || true)
             done < <(jq -r '[.. | .path? // empty] | unique | .[]' "${RUNNER_TEMP}/flake-archive.json" 2>/dev/null || true)
           fi
@@ -994,7 +1172,7 @@ jobs:
             (( SECONDS - apps_started < apps_budget )) || { echo "  nixpkgs# budget reached"; break; }
             # `#inputs.nixpkgs...` is not a flake output attribute path; the input has
             # to be reached through `builtins.getFlake`, as everywhere else here.
-            pkg_drv="$(nix eval --impure --raw --expr \
+            pkg_drv="$(nix eval --no-write-lock-file --impure --raw --expr \
               "let f = builtins.getFlake \"path:${PWD}\"; in f.inputs.nixpkgs.legacyPackages.\"${system}\".${attr}.drvPath" 2>/dev/null)" || continue
             if nix-store -r "${pkg_drv}" > /dev/null 2>&1; then
               while read -r o; do
@@ -1016,7 +1194,7 @@ jobs:
           # built inside the test for a check nobody had warmed. These are ordinary
           # derivations, so realising the whole set here is the fix, and it is bounded
           # by the same clock.
-          mapfile -t check_names < <(nix eval --json --impure "path:${PWD}#checks.${system}" \
+          mapfile -t check_names < <(nix eval --no-write-lock-file --json --impure "path:${PWD}#checks.${system}" \
             --apply builtins.attrNames 2>/dev/null | jq -r '.[]?' 2>/dev/null || true)
           checks_done=0
           for chk in "${check_names[@]}"; do
@@ -1039,7 +1217,7 @@ jobs:
             # that cannot be built inside its own slice is reported and skipped, which is
             # the same outcome the shared budget would have produced, only sooner.
             chk_out="$(timeout "${CHECK_ITEM_BUDGET_SECONDS:-240}" \
-              nix build --no-link --print-out-paths ".#checks.${system}.${chk}" 2>/dev/null)" || {
+              nix build --no-write-lock-file --no-link --print-out-paths ".#checks.${system}.${chk}" 2>/dev/null)" || {
               echo "::warning::check ${chk} not built within ${CHECK_ITEM_BUDGET_SECONDS:-240}s; skipped"
               continue
             }
@@ -1286,9 +1464,9 @@ jobs:
         shell: bash
         run: |
           set -uo pipefail
-          system="$(nix eval --impure --raw --expr builtins.currentSystem)"
+          system="$(nix eval --no-write-lock-file --impure --raw --expr builtins.currentSystem)"
           flake_ref="path:${PWD}"
-          mapfile -t apps < <(nix eval --json --impure "${flake_ref}#apps.${system}" \
+          mapfile -t apps < <(nix eval --no-write-lock-file --json --impure "${flake_ref}#apps.${system}" \
             --apply builtins.attrNames 2>/dev/null | jq -r '.[]?' 2>/dev/null || true)
           if (( ${#apps[@]} == 0 )); then
             echo "PASS WARM-APPS: this repository declares no apps; nothing to warm"
@@ -1306,7 +1484,7 @@ jobs:
             # app -- so a derivation already seen is skipped instead.
             drvs=""
             for try_ref in "${flake_ref}" "${PWD}" "."; do
-              d="$(nix eval --raw --impure "${try_ref}#apps.${system}.${app}.program" \
+              d="$(nix eval --no-write-lock-file --raw --impure "${try_ref}#apps.${system}.${app}.program" \
                 --apply 'p: builtins.head (builtins.filter (n: builtins.match ".*\\.drv" n != null) (builtins.attrNames (builtins.getContext p)))' 2>/dev/null)" || continue
               case " ${drvs} " in *" ${d} "*) continue ;; esac
               drvs="${drvs} ${d}"
@@ -1358,11 +1536,11 @@ jobs:
               [[ -f "${input_path}/flake.nix" ]] || continue
               (( packages_done < packages_max )) || { echo "  input package budget reached"; break; }
               (( SECONDS - packages_started < packages_budget )) || { echo "  input package time budget reached"; break; }
-              mapfile -t in_pkgs < <(nix eval --json --impure "${input_path}#packages.${system}" \
+              mapfile -t in_pkgs < <(nix eval --no-write-lock-file --json --impure "${input_path}#packages.${system}" \
                 --apply builtins.attrNames 2>/dev/null | jq -r '.[]?' 2>/dev/null || true)
               for pkg in "${in_pkgs[@]}"; do
                 (( SECONDS - packages_started < packages_budget )) || break
-                pkg_drv="$(nix eval --raw --impure "${input_path}#packages.${system}.${pkg}.drvPath" 2>/dev/null || true)"
+                pkg_drv="$(nix eval --no-write-lock-file --raw --impure "${input_path}#packages.${system}.${pkg}.drvPath" 2>/dev/null || true)"
                 [[ -n "${pkg_drv}" ]] || continue
                 case " ${packages_seen} " in
                   *" ${pkg_drv} "*) continue ;;
@@ -1386,10 +1564,10 @@ jobs:
         shell: bash
         run: |
           set -uo pipefail
-          system="$(nix eval --impure --raw --expr builtins.currentSystem)"
+          system="$(nix eval --no-write-lock-file --impure --raw --expr builtins.currentSystem)"
           failures=0
 
-          if nix print-dev-env ".#devShells.${system}.default" > "${RUNNER_TEMP}/dev-env.txt" 2>"${RUNNER_TEMP}/dev-env.err"; then
+          if nix print-dev-env --no-write-lock-file ".#devShells.${system}.default" > "${RUNNER_TEMP}/dev-env.txt" 2>"${RUNNER_TEMP}/dev-env.err"; then
             echo "PASS CACHE-ENV: the devShell environment is in the store"
             # AND HAND ITS PATH TO THE LATER STEPS.
             #
@@ -1434,14 +1612,14 @@ jobs:
           # render-openconfig, deploy-clab, ... and four repositories declare none at
           # all because they produce data rather than programs. A check that assumes a
           # name reports a cache failure for a repository that simply has no apps.
-          mapfile -t app_names < <(nix eval --json --impure "path:${PWD}#apps.${system}" \
+          mapfile -t app_names < <(nix eval --no-write-lock-file --json --impure "path:${PWD}#apps.${system}" \
             --apply builtins.attrNames 2>/dev/null | jq -r '.[]?' 2>/dev/null || true)
           if (( ${#app_names[@]} == 0 )); then
             echo "PASS CACHE-APP: this repository declares no apps; nothing to verify"
           else
             missing_apps=()
             for app in "${app_names[@]}"; do
-              d="$(nix eval --raw --impure "path:${PWD}#apps.${system}.${app}.program" \
+              d="$(nix eval --no-write-lock-file --raw --impure "path:${PWD}#apps.${system}.${app}.program" \
                 --apply 'p: builtins.head (builtins.filter (n: builtins.match ".*\\.drv" n != null) (builtins.attrNames (builtins.getContext p)))' 2>/dev/null)" || continue
               o="$(nix-store -q --outputs "${d}" 2>/dev/null | head -1)" || o=""
               if [[ -n "${o}" ]] && nix path-info "${o}" >/dev/null 2>&1; then
@@ -1472,7 +1650,7 @@ jobs:
           # for the job rather than 84 times: point NIX_PATH at the nixpkgs this
           # repository's own lock pins. The flake gate already materialised those inputs,
           # so no fetch is implied.
-          if nix_path_pin="$(nix eval --raw --impure --expr \
+          if nix_path_pin="$(nix eval --no-write-lock-file --raw --impure --expr \
                "(builtins.getFlake \"path:${PWD}\").inputs.nixpkgs.outPath" 2>/dev/null)" \
              && [[ -n "${nix_path_pin}" ]]; then
             printf 'NIX_PATH=nixpkgs=%s\n' "${nix_path_pin}" >> "$GITHUB_ENV"
@@ -1495,7 +1673,7 @@ jobs:
           #
           # Realising the stdenv derivation here, while the store is OPEN and the
           # substituter is reachable, is what makes those builds unnecessary later.
-          if stdenv_drv="$(nix eval --raw --impure --expr \
+          if stdenv_drv="$(nix eval --no-write-lock-file --raw --impure --expr \
                "let f = builtins.getFlake \"path:${PWD}\"; in f.inputs.nixpkgs.legacyPackages.\"${system}\".stdenv.drvPath" 2>/dev/null)" \
              && [[ -n "${stdenv_drv}" ]]; then
             if nix-store -r "${stdenv_drv}" > /dev/null 2>&1; then
@@ -1719,7 +1897,7 @@ jobs:
           fi
           echo "podman: rootless, network=none verified"
 
-      - name: "Force --offline on every nix invocation"
+      - name: "Force --offline and lock-file read-only on every nix invocation"
         shell: bash
         run: |
           set -euo pipefail
@@ -1734,16 +1912,118 @@ jobs:
           #!/usr/bin/env bash
           # Generated by .github/workflows/tests-matrix.yml. Not a convenience: a test
           # that reaches the network must fail, and this is where it fails.
+          #
+          # It also makes every flake-evaluating subcommand lock-file read-only. A
+          # path flake or an override-input path can otherwise resolve its inputs
+          # from the warm cache and rewrite flake.lock while the network is closed,
+          # which the post-run assertion would only catch after the write. Commands
+          # with no flake options (config show, --version, store ...) are left alone
+          # because they reject the flag. `flake update`/`flake lock` are the
+          # exception: those subcommands reject --no-write-lock-file, so the wrapper
+          # gives them a scratch --output-lock-file instead of the tracked lock.
+          #
+          # THE SUBCOMMAND IS FOUND, NOT ASSUMED TO BE ARGV[1]. A global option may
+          # precede it (`nix --extra-experimental-features ... flake archive`, or
+          # `nix --option ... build ...`). The first version only looked at `$1`, so
+          # those commands fell through without the lock flag -- including a path
+          # override, which is exactly the evaluation that can refresh a lock from a
+          # warm cache. Values of global options are skipped so a value named
+          # `build` is not mistaken for the command.
           set -uo pipefail
           real_nix="${real_nix}"
-          for arg in "\$@"; do
-            [[ "\${arg}" == "--offline" ]] && exec "\${real_nix}" "\$@"
+          has_offline=0
+          has_no_write=0
+          flake_command=0
+          args=("\$@")
+          for arg in "\${args[@]}"; do
+            case "\${arg}" in
+              --offline) has_offline=1 ;;
+              --no-write-lock-file) has_no_write=1 ;;
+              build|develop|eval|flake|print-dev-env|run|shell|bundle|copy|path-info|search)
+                flake_command=1 ;;
+            esac
           done
-          exec "\${real_nix}" --offline "\$@"
+          flags=()
+          (( has_offline )) || flags+=(--offline)
+          if (( flake_command && ! has_no_write )); then
+            cmd_idx=-1
+            skip=0
+            for i in "\${!args[@]}"; do
+              arg="\${args[\$i]}"
+              if (( skip )); then
+                skip=\$((skip - 1))
+                continue
+              fi
+              case "\${arg}" in
+                --option) skip=2 ;;
+                --option=*) skip=1 ;;
+                --experimental-features|--extra-experimental-features|--store|--eval-store| \
+                --include|-I|--system|--log-format|--max-jobs|--cores|--timeout| \
+                --max-silent-time|--builders|--substituters|--trusted-public-keys| \
+                --secret-key-files|--flake-registry)
+                  skip=1 ;;
+                -*) ;;
+                *)
+                  cmd_idx=\$i
+                  break
+                  ;;
+              esac
+            done
+            if (( cmd_idx >= 0 )); then
+              cmd="\${args[\$cmd_idx]}"
+              insert=\$((cmd_idx + 1))
+              case "\${cmd}" in
+                build|develop|eval|print-dev-env|run|shell|bundle|copy|path-info|search)
+                  exec "\${real_nix}" "\${flags[@]}" "\${args[@]:0:insert}" \
+                    --no-write-lock-file "\${args[@]:insert}"
+                  ;;
+                flake)
+                  # `flake <subcommand>`: the flag belongs after the subcommand, and
+                  # `flake --help` has no subcommand to follow it.
+                  for ((i = cmd_idx + 1; i < \${#args[@]}; i++)); do
+                    case "\${args[\$i]}" in
+                      -*) ;;
+                      *)
+                        insert=\$((i + 1))
+                        case "\${args[\$i]}" in
+                          update|lock)
+                            # `nix flake update/lock --no-write-lock-file` is a
+                            # usage error, not a read-only update. Redirect the
+                            # write to scratch and drop any caller-supplied output
+                            # path, so even `--output-lock-file flake.lock` cannot
+                            # touch the tracked lock.
+                            rewritten=("\${args[@]:0:insert}")
+                            j=\${insert}
+                            while (( j < \${#args[@]} )); do
+                              case "\${args[\$j]}" in
+                                --output-lock-file) j=\$((j + 2)) ;;
+                                --output-lock-file=*) j=\$((j + 1)) ;;
+                                *) rewritten+=( "\${args[\$j]}" ); j=\$((j + 1)) ;;
+                              esac
+                            done
+                            scratch="\${TMPDIR:-/tmp}/offline-nix-flake-\$\$.lock"
+                            exec "\${real_nix}" "\${flags[@]}" \
+                              "\${rewritten[@]:0:insert}" \
+                              --output-lock-file "\${scratch}" \
+                              "\${rewritten[@]:insert}"
+                            ;;
+                          *)
+                            exec "\${real_nix}" "\${flags[@]}" "\${args[@]:0:insert}" \
+                              --no-write-lock-file "\${args[@]:insert}"
+                            ;;
+                        esac
+                        ;;
+                    esac
+                  done
+                  ;;
+              esac
+            fi
+          fi
+          exec "\${real_nix}" "\${flags[@]}" "\${args[@]}"
           WRAPPER
           chmod +x "${wrapper_dir}/nix"
           printf '%s\n' "${wrapper_dir}" >> "$GITHUB_PATH"
-          echo "wrapper: ${wrapper_dir}/nix -> ${real_nix} --offline"
+          echo "wrapper: ${wrapper_dir}/nix -> ${real_nix} --offline, plus --no-write-lock-file for flake evaluations and a scratch --output-lock-file for update/lock"
           "${wrapper_dir}/nix" --version
           # Proof, as configuration rather than as an anecdote: with the wrapper on PATH,
           # any `nix` a test invokes is `nix --offline`, and there is no substituter and
@@ -1781,6 +2061,20 @@ jobs:
           printf 'GITHUB_PATH: wrapper at line %s, real nix dir at line %s\n' \
             "${wrapper_line}" "${real_line:-<inherited>}"
           echo "PASS OFFLINE-CONFIG: wrapper precedes the real nix on PATH, no substituter, no builder"
+          # THE NAMESPACE HAS ITS OWN, EARLIER PATH SNAPSHOT. Asserting only on
+          # GITHUB_PATH proves what the next STEP sees, not what `${NIX_NETNS}`
+          # executes: sudo receives the baked PATH, so a wrapper absent from that
+          # string would never be called by a test and both guarantees would be
+          # documentation rather than configuration.
+          netns="$(sed -n 's/^NIX_NETNS=//p' "$GITHUB_ENV" | tail -n 1)"
+          if [[ -n "${netns}" ]]; then
+            resolved="$(env PATH="${wrapper_dir}:${PATH}" ${netns} sh -c 'command -v nix' 2>/dev/null || true)"
+            if [[ "${resolved}" != "${wrapper_dir}/nix" ]]; then
+              echo "::error::the test namespace resolves nix to '${resolved:-<none>}', not the offline wrapper; --offline and --no-write-lock-file would be skipped"
+              exit 1
+            fi
+            echo "PASS OFFLINE-PATH: the test namespace resolves nix to ${resolved}"
+          fi
 
       - id: discover
         name: "Discover entrypoints"
@@ -1911,7 +2205,7 @@ jobs:
             # (run 46118416614, the annotation from this very step). Asking for the
             # package through THIS repository's own locked nixpkgs is also the version a
             # developer has, which is what the tests were written against.
-            outs="$(nix build --inputs-from "${PWD}" --no-link --print-out-paths "nixpkgs#${attr}" 2>/dev/null)" || {
+            outs="$(nix build --no-write-lock-file --inputs-from "${PWD}" --no-link --print-out-paths "nixpkgs#${attr}" 2>/dev/null)" || {
               echo "::warning::neither apt nor this flake's nixpkgs#${attr} provides '${pkg}'"
               continue
             }
@@ -2139,7 +2433,7 @@ jobs:
             # repositories on one nixpkgs), and it must never fail the job: a sibling
             # that cannot be evaluated is the test's business, not the warm step's.
             if [[ -f "${workspace}/${name}/flake.nix" ]]; then
-              sib_drv="$(cd "${workspace}/${name}" && timeout 120 nix eval --raw --impure \
+              sib_drv="$(cd "${workspace}/${name}" && timeout 120 nix eval --no-write-lock-file --raw --impure \
                 --expr "(builtins.getFlake (toString ./.)).inputs.nixpkgs.legacyPackages.${system}.stdenv.drvPath" \
                 2>/dev/null)" || sib_drv=""
               if [[ -n "${sib_drv}" ]]; then
@@ -2206,7 +2500,7 @@ jobs:
             (( SECONDS - started > budget )) && { skipped=$((skipped + 1)); continue; }
             # Cheap presence check first: a ref whose source is already in the store costs
             # nothing, and most are, because this repository's own lock pins the same revs.
-            if timeout 60 nix flake prefetch --json "${ref}" > /dev/null 2>&1; then
+            if timeout 60 nix flake prefetch --no-write-lock-file --json "${ref}" > /dev/null 2>&1; then
               fetched=$((fetched + 1))
             else
               present=$((present + 1))
@@ -2335,11 +2629,14 @@ jobs:
           # checkout cannot be evaluated as a flake without rewriting its lock.
           git -C "${target}" fetch --quiet origin main
           git -C "${target}" checkout --quiet FETCH_HEAD
-          # Same reason as the pinned siblings: a revision without a lock evaluates a
-          # freshly resolved nixpkgs, which nothing has warmed.
-          if [[ ! -f "${target}/flake.lock" && -f flake.lock ]]; then
-            cp flake.lock "${target}/flake.lock"
-          fi
+          # NO FOREIGN LOCK IS COPIED HERE.
+          #
+          # This step used to copy this repository's flake.lock into the target when the
+          # target shipped none. That is a lock write, and it is the wrong graph anyway:
+          # the target's flake declares inputs this repository's root node does not map,
+          # so Nix updates the copied lock on first evaluation. The "Siblings evaluate
+          # with a closed store" gate below is the owner: a target without its own lock
+          # fails there with a named error, instead of being patched into looking pinned.
 
       - name: "Run ${{ matrix.test || format('shard {0}', matrix.shard) }}"
         shell: bash
@@ -2577,3 +2874,44 @@ jobs:
           # and survive the grep, which is exactly what the other gates already deny.
           printf 'PASS OFFLINE %s: test passed, %s lines of transcript, 0 substitutions, 0 cache.nixos.org fetches\n' \
             "${TEST_NAME:-shard}" "${lines}"
+
+      - name: "Assert no test rewrote a flake.lock"
+        if: always()
+        shell: bash
+        run: |
+          set -uo pipefail
+          failures=0
+          workspace="$(dirname "$GITHUB_WORKSPACE")"
+          # EVERY LOCK, NOT ONLY THE CHECKOUT ROOT. A fixture flake under
+          # tests/fixtures can be evaluated with a path override too, and Nix
+          # writes its lock beside that fixture. The root-only pathspec reported
+          # such a write as clean. :(glob)**/flake.lock matches the root lock as
+          # well as every nested one.
+          lock_pathspec=':(glob)**/flake.lock'
+          check_lock() {
+            local repo="$1" label="$2"
+            [[ -d "${repo}/.git" ]] || return 0
+            if ! git -C "${repo}" diff --quiet HEAD -- "${lock_pathspec}" 2>/dev/null; then
+              echo "::error file=${label}::${label}: the test rewrote a tracked flake.lock"
+              git -C "${repo}" diff --name-only HEAD -- "${lock_pathspec}" 2>/dev/null \
+                | sed 's/^/  rewritten: /' || true
+              git -C "${repo}" diff HEAD -- "${lock_pathspec}" | head -60 || true
+              failures=$((failures + 1))
+            fi
+            if [[ -n "$(git -C "${repo}" ls-files --others -- "${lock_pathspec}" 2>/dev/null)" ]]; then
+              echo "::error file=${label}::${label}: the test created an untracked flake.lock"
+              git -C "${repo}" ls-files --others -- "${lock_pathspec}" 2>/dev/null \
+                | sed 's/^/  created: /' || true
+              failures=$((failures + 1))
+            fi
+          }
+          check_lock "$GITHUB_WORKSPACE" "$(basename "$GITHUB_WORKSPACE")"
+          for repo in "${workspace}"/network-*; do
+            [[ -d "${repo}" ]] || continue
+            check_lock "${repo}" "$(basename "${repo}")"
+          done
+          if (( failures != 0 )); then
+            echo "::error::a test wrote flake.lock; path overrides must use --no-write-lock-file"
+            exit 1
+          fi
+          echo "PASS LOCK-READONLY: no test rewrote flake.lock"
