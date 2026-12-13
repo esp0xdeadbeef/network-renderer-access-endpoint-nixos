@@ -505,11 +505,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1797174597,
-        "narHash": "sha256-CuZ5qWPaSIf/C6IdcJ7rOOT6BI8JcbMHwkleg+003J0=",
+        "lastModified": 1797174890,
+        "narHash": "sha256-lZBbV9PNjOvRx1i05rfrWbuUWIOFUQPYXQ/9stWdTAk=",
         "owner": "esp0xdeadbeef",
         "repo": "network-labs",
-        "rev": "ef6a82a49f0e55557b2b0be524d18c1280f1c15d",
+        "rev": "7ee905e6f67a3ecaccdea9e361b761049f4adc69",
         "type": "github"
       },
       "original": {
@@ -538,11 +538,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1797174597,
-        "narHash": "sha256-CuZ5qWPaSIf/C6IdcJ7rOOT6BI8JcbMHwkleg+003J0=",
+        "lastModified": 1797174890,
+        "narHash": "sha256-lZBbV9PNjOvRx1i05rfrWbuUWIOFUQPYXQ/9stWdTAk=",
         "owner": "esp0xdeadbeef",
         "repo": "network-labs",
-        "rev": "ef6a82a49f0e55557b2b0be524d18c1280f1c15d",
+        "rev": "7ee905e6f67a3ecaccdea9e361b761049f4adc69",
         "type": "github"
       },
       "original": {
@@ -576,11 +576,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1797174597,
-        "narHash": "sha256-CuZ5qWPaSIf/C6IdcJ7rOOT6BI8JcbMHwkleg+003J0=",
+        "lastModified": 1797174890,
+        "narHash": "sha256-lZBbV9PNjOvRx1i05rfrWbuUWIOFUQPYXQ/9stWdTAk=",
         "owner": "esp0xdeadbeef",
         "repo": "network-labs",
-        "rev": "ef6a82a49f0e55557b2b0be524d18c1280f1c15d",
+        "rev": "7ee905e6f67a3ecaccdea9e361b761049f4adc69",
         "type": "github"
       },
       "original": {
@@ -612,11 +612,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1796238554,
-        "narHash": "sha256-OWOkJMekc4EZOXcWl9yDY1aI5Cece2cjTAn/jWtcDGA=",
+        "lastModified": 1797008312,
+        "narHash": "sha256-0YgBmxd38Vl0b9s9haT2TEVb///5ItdJYcij+T3gWnA=",
         "owner": "esp0xdeadbeef",
         "repo": "network-realization-model",
-        "rev": "d1fde8779bd9cd9d90c145280573d069dd530e7b",
+        "rev": "da319f3bc287bf584357150d2a74c0abcf673ada",
         "type": "github"
       },
       "original": {
@@ -644,11 +644,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1796238554,
-        "narHash": "sha256-OWOkJMekc4EZOXcWl9yDY1aI5Cece2cjTAn/jWtcDGA=",
+        "lastModified": 1797008312,
+        "narHash": "sha256-0YgBmxd38Vl0b9s9haT2TEVb///5ItdJYcij+T3gWnA=",
         "owner": "esp0xdeadbeef",
         "repo": "network-realization-model",
-        "rev": "d1fde8779bd9cd9d90c145280573d069dd530e7b",
+        "rev": "da319f3bc287bf584357150d2a74c0abcf673ada",
         "type": "github"
       },
       "original": {
@@ -698,11 +698,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1796238554,
-        "narHash": "sha256-opIT23V8Kp+DoPf42xLrhqhrcv4DKRBtj5g1GPSzzLY=",
+        "lastModified": 1797009319,
+        "narHash": "sha256-QJUGufGj5XTzD+nD5u0LMBCLqMZypV3kDihplhaUGa4=",
         "owner": "esp0xdeadbeef",
         "repo": "network-realization-schema",
-        "rev": "0c102a56ac202db1c6cdb6777f9ed020b3a028a2",
+        "rev": "abd56d0c56ba68809ee703e2ac4d015b62ecaac9",
         "type": "github"
       },
       "original": {
@@ -726,11 +726,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1796238554,
-        "narHash": "sha256-opIT23V8Kp+DoPf42xLrhqhrcv4DKRBtj5g1GPSzzLY=",
+        "lastModified": 1797009319,
+        "narHash": "sha256-QJUGufGj5XTzD+nD5u0LMBCLqMZypV3kDihplhaUGa4=",
         "owner": "esp0xdeadbeef",
         "repo": "network-realization-schema",
-        "rev": "0c102a56ac202db1c6cdb6777f9ed020b3a028a2",
+        "rev": "abd56d0c56ba68809ee703e2ac4d015b62ecaac9",
         "type": "github"
       },
       "original": {
@@ -755,11 +755,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1796669794,
-        "narHash": "sha256-k0mBSCUw4ULbUt2t9+x0fRRJ2ThEZsnx0/Aa1jj+Wh0=",
+        "lastModified": 1797009319,
+        "narHash": "sha256-QJUGufGj5XTzD+nD5u0LMBCLqMZypV3kDihplhaUGa4=",
         "owner": "esp0xdeadbeef",
         "repo": "network-realization-schema",
-        "rev": "0692cc10ae8af57272332ccc9502fc785f5a9294",
+        "rev": "abd56d0c56ba68809ee703e2ac4d015b62ecaac9",
         "type": "github"
       },
       "original": {
