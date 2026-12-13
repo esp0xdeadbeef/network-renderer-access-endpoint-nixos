@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# GAMP-ID: FS-310-HDS-030-SDS-010-SMS-110
 # GAMP-SCOPE: construction-test
 #
 # Fail-closed verdicts for the access-endpoint renderer.
